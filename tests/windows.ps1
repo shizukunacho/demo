@@ -45,6 +45,7 @@ Add-Type 'using System.Runtime.InteropServices; public static class Spi {
     ConvertStringSidToSid("S-1-16-8192", out l.Sid); SetTokenInformation(d, 25, ref l, Marshal.SizeOf(typeof(Label)) + 12);
     if (!CreateProcessWithTokenW(d, 0, null, new System.Text.StringBuilder(cmd), 0, System.IntPtr.Zero, dir, ref s, new System.IntPtr[4])) throw new System.ComponentModel.Win32Exception(); }
   public static void SetAccel(int a, int b, int c) { Arr(4, 0, new[] { a, b, c }, 0); }
+  public static void AccelLikeSettings(int a, int b, int c) { Arr(4, 0, new[] { a, b, c }, 2); }      // 像 Windows 设置那样通知各个程序
   public static string Accel() { var v = new int[3]; Arr(3, 0, v, 0); return string.Join(",", v); } }'
 $debug = Resolve-Path src/bin/Debug/net48/DpiFinder.exe
 $release = Resolve-Path src/bin/Release/net48/DpiFinder.exe
@@ -201,6 +202,22 @@ $p = Start-Process $debug '--bot script "772,46 wait wait wait"' -PassThru; Star
 $i = [System.Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save("$PWD/shots/card.png") }
 Check ($i -and $i.Width -eq 1470 -and $i.Height -eq 534) "result picture copied: $($i.Width)x$($i.Height)"
 End $p
+
+# 4b2. 采用方案：确认后才改 Windows 设置，并且重启后仍有效（写入注册表）
+[Spi]::SetSpeed(8); [Spi]::SetAccel(6, 10, 1)
+Seed (@{ Dpi = 800; Game = 'CS2 / CS:GO'; Sens = 1; Desktop = $rows } | ConvertTo-Json -Depth 5)
+$p = Start-Process $debug '--bot script "660,46 wait wait wait key:{ENTER} wait wait"' -PassThru; Start-Sleep 5; Shot 'adopt'
+$asked = "$([Spi]::Speed()) $([Spi]::Accel())"; Start-Sleep 7; Shot 'adopted'; End $p
+$k = Get-ItemProperty 'HKCU:\Control Panel\Mouse'; $saved = "$($k.MouseSensitivity) $($k.MouseSpeed),$($k.MouseThreshold1),$($k.MouseThreshold2)"; $d = Read-Data
+Check ($asked -eq '8 6,10,1' -and [Spi]::Speed() -eq 10 -and [Spi]::Accel() -eq '0,0,0' -and $saved -eq '10 0,0,0' -and $d.Dpi -eq 1600 -and $d.Sens -eq 0.5) "adopt the advice: before confirming $asked, after $([Spi]::Speed()) $([Spi]::Accel()), registry $saved, DPI $($d.Dpi), sensitivity $($d.Sens)"
+
+# 4b3. 窗口开着时，用户在 Windows 里关掉加速，橙色提示应当马上消失
+function Orange($name) { $i = [System.Drawing.Bitmap]::FromFile("$PWD/shots/$name.png"); $n = 0
+  for ($x = 1100; $x -lt 1420; $x++) { for ($y = 640; $y -lt 740; $y++) { $c = $i.GetPixel($x, $y); if ($c.R -gt 140 -and $c.G -lt 130 -and $c.B -lt 90) { $n++ } } }; $i.Dispose(); $n }
+[Spi]::SetSpeed(10); [Spi]::SetAccel(6, 10, 1); Seed '{"Dpi":800}'
+$p = Start-Process $debug -PassThru; Start-Sleep 5; Shot 'warn-on'; [Spi]::AccelLikeSettings(0, 0, 0); Start-Sleep 2; Shot 'warn-off'; End $p
+$on = Orange 'warn-on'; $off = Orange 'warn-off'
+Check ($on -gt 50 -and $off -eq 0) "acceleration warning disappears at once: $on orange pixels before, $off after"
 
 # 4c. 屏幕很小时窗口也要完整显示
 Resize 800 600

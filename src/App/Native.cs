@@ -62,6 +62,15 @@ namespace DpiFinder
             get { var v = new int[3]; SpiArr(3, 0, v, 0); return v; }
             set { SpiArr(4, 0, value, 0); }
         }
+        /// <summary>按用户的确认永久修改（写入用户设置，重启后仍有效）：指针速度，并关闭“提高指针精确度”。</summary>
+        public static bool SavePointer(int speed)
+        {
+            uint second = 0;
+#if DEBUG
+            if (OnWine) second = (uint)speed;
+#endif
+            return SpiSet(0x71, second, new IntPtr(speed), 3) & SpiArr(4, 0, new[] { 0, 0, 0 }, 3) && PointerSpeed == speed && !AccelOn;
+        }
         public static bool AccelOn { get { return PointerAccel[2] != 0; } }
 
         /// <summary>前台是别的程序的全屏窗口（多半是游戏或视频）。</summary>

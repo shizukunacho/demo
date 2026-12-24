@@ -21,7 +21,7 @@ namespace DpiFinder
         sealed class Figure { public string Label, Value; public bool Big; }
         readonly List<Figure> figures = new List<Figure>();
         string kicker = "", advice = "", derived = ""; bool derivedWarn; Recommendation rec;
-        readonly UiButton details, share, firstTest;
+        readonly UiButton details, share, adopt, firstTest;
         // 测试与设置
         readonly UiButton desktopButton, fpsButton, monitorButton, measure, turn, clear;
         readonly string[] status = { "", "", "" };
@@ -46,6 +46,7 @@ namespace DpiFinder
 
             details = new UiButton("查看详情", Look.OnDeep, ShowDetails);
             share = new UiButton("复制图片", Look.OnDeep, CopyCard);
+            adopt = new UiButton("采用方案", Look.Sun, Adopt);
             firstTest = new UiButton("开始第一次测试", Look.Sun, () => BeginTest(TestMode.Desktop));
             desktopButton = new UiButton("开始", Look.Primary, () => BeginTest(TestMode.Desktop));
             fpsButton = new UiButton("开始", Look.Primary, () => BeginTest(TestMode.Fps));
@@ -55,7 +56,7 @@ namespace DpiFinder
             clear = new UiButton("清除数据", Look.Quiet, ClearData);
             game = new UiPicker("游戏", Game.All, Game.Find(Store.Game));
             var hero = new HeroPanel(this);
-            hero.Controls.Add(details); hero.Controls.Add(share); hero.Controls.Add(firstTest);
+            hero.Controls.Add(details); hero.Controls.Add(share); hero.Controls.Add(adopt); hero.Controls.Add(firstTest);
             Controls.AddRange(new Control[] { hero, desktopButton, fpsButton, monitorButton, dpi, measure, game, sens, cm, turn, autostart, clear });
 
             dpi.Box.Text = Store.Dpi.ToString("0");
@@ -94,7 +95,7 @@ namespace DpiFinder
             Ui.Fit = Math.Min(1, Math.Min((area.Width - frame.Width) / (W * DeviceDpi / 96f), (area.Height - frame.Height) / (H * DeviceDpi / 96f)));
             ClientSize = new Size((int)(W * S), (int)(H * S));
             Put(Controls[0], 0, 0, W, HeroH);
-            Put(details, W - Pad - 104, 28, 104, 36); Put(share, W - Pad - 216, 28, 104, 36); Put(firstTest, Pad, 150, 176, 44);
+            Put(details, W - Pad - 104, 28, 104, 36); Put(share, W - Pad - 216, 28, 104, 36); Put(adopt, W - Pad - 328, 28, 104, 36); Put(firstTest, Pad, 150, 176, 44);
             var buttons = new[] { desktopButton, fpsButton, monitorButton };
             for (int i = 0; i < 3; i++) Put(buttons[i], Side - 48 - 92, StepY(i) + 8, 92, 40);
             float x = Side, w = W - Pad - Side, y = HeroH + 30;
@@ -166,6 +167,39 @@ namespace DpiFinder
             var t = new Timer { Interval = 2000 };
             t.Tick += delegate { t.Dispose(); share.Text = "复制图片"; };
             t.Start();
+        }
+
+        /// <summary>照方案做还要改什么：manual 要用户自己动手，auto 由程序改 Windows 设置。方案还没定（最佳速度在范围外）时返回 false。</summary>
+        bool Changes(out double newDpi, out int speed, out bool newSens, out List<string> manual, out List<string> auto)
+        {
+            var g = Game.Find(Store.Game); var r = rec; bool fps = g.Plays && r.HasFps;
+            newDpi = r.HasDesktop ? r.Dpi : Store.Dpi; speed = r.HasDesktop && !r.KeepDesktop ? 10 : Native.PointerSpeed;
+            newSens = g.Plays && r.Edpi > 0 && Math.Abs(r.Sens - Store.Sens) >= 0.0005;
+            manual = new List<string>(); auto = new List<string>();
+            if (Math.Abs(newDpi - Store.Dpi) >= 1) manual.Add("在鼠标上把 DPI 从 " + Store.Dpi + " 调到 " + newDpi);
+            if (newSens) manual.Add("在游戏里把灵敏度从 " + Store.Sens.ToString("0.###") + " 改为 " + r.Sens.ToString("0.###"));
+            if (Native.PointerSpeed != speed) auto.Add("把 Windows 指针速度从 " + Native.PointerSpeed + " 设为 " + speed);
+            if (Native.AccelOn) auto.Add("关闭“提高指针精确度”，让光标移动的距离只由鼠标决定");
+            return (r.HasDesktop || fps) && !(r.HasDesktop && r.DesktopAtEdge) && !(fps && r.FpsAtEdge && !r.FpsAtLimit) && manual.Count + auto.Count > 0;
+        }
+
+        /// <summary>列出步骤，确认后由程序设好 Windows 的部分，并更新右侧的数值。</summary>
+        void Adopt()
+        {
+            double newDpi; int speed; bool newSens; List<string> manual, auto; var r = rec; var g = Game.Find(Store.Game);
+            if (Monitor.Running || !Changes(out newDpi, out speed, out newSens, out manual, out auto)) return;
+            string yes = manual.Count > 0 ? "已调好" : "设置";
+            string body = (manual.Count > 0 ? "请先自己完成：\n· " + string.Join("\n· ", manual) + "\n\n" : "")
+                + (auto.Count > 0 ? "点“" + yes + "”后，程序会：\n· " + string.Join("\n· ", auto) + "\n以后想改回来，可以到 Windows 的鼠标设置里调整。\n\n" : "Windows 的设置不用改。\n\n")
+                + "刚换速度会不习惯，请先用几天再判断。";
+            if (!UiDialog.Ask(this, "采用这个方案", body, yes, "取消")) return;
+            if (auto.Count > 0 && !Native.SavePointer(speed))
+                UiDialog.Tell(this, "Windows 设置没有改成功", "请到 Windows 的鼠标设置里，把指针速度设为 " + speed + "，并关闭“提高指针精确度”。");
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            if (g.Custom && r.Cm360 > 0) cm.Box.Text = r.Cm360.ToString("0.##", c);
+            if (newSens) sens.Box.Text = r.Sens.ToString("0.###", c);
+            dpi.Box.Text = newDpi.ToString("0", c);
+            RefreshView();
         }
 
         void PaintHero(Graphics g, float s)
@@ -266,11 +300,9 @@ namespace DpiFinder
                 Monitor.Suspended = false; Enabled = true;
                 if (!string.IsNullOrEmpty(arena.MouseId)) Store.MouseId = arena.MouseId;
                 if (arena.Paths.Count > 0) paths[mode] = arena.Paths;
-                bool done = arena.State == ArenaForm.Phase.Done;
                 arena.Dispose(); arena = null; if (exiting) return;
                 bool saved = Store.Save(); RefreshView(); ShowMain();
                 if (!saved) UiDialog.Tell(this, "成绩还没有存到磁盘", "请先不要关闭程序。检查磁盘空间，或让杀毒软件放行本程序，再随便改一下右侧的设置，程序会重新保存。\n\n" + Store.Error);
-                if (done) ShowDetails(mode == TestMode.Fps ? "FPS 瞄准" : "桌面点击");
             };
             arena.Show();
             return arena;
@@ -303,8 +335,14 @@ namespace DpiFinder
         }
 
         // ---- 展示 ----
+        // 用户在 Windows 里改了指针速度或加速，回到窗口时（或收到系统通知时）马上更新，不让旧提示留在画面上
+        double shownLevel; bool shownAccel;
+        void CheckPointer() { if (!loading && arena == null && !exiting && (CurrentLevel != shownLevel || UserAccel != shownAccel)) RefreshView(); }
+        protected override void OnActivated(EventArgs e) { base.OnActivated(e); CheckPointer(); }
+
         internal void RefreshView()
         {
+            shownLevel = CurrentLevel; shownAccel = UserAccel;
             var g = Game.Find(Store.Game);
             sens.Visible = g.Plays; cm.Visible = turn.Visible = g.Custom;
             double edpi = Store.Dpi * Store.Sens;
@@ -324,6 +362,8 @@ namespace DpiFinder
             rec = Recommendation.Build(Store, CurrentLevel, Screen.PrimaryScreen.Bounds.Width);
             ShowAdvice(rec, g);
             details.Visible = Store.Desktop.Count + Store.Fps.Count > 0; firstTest.Visible = figures.Count == 0; share.Visible = figures.Count > 0;
+            double newDpi; int speed; bool newSens; List<string> manual, auto;
+            adopt.Visible = !Monitor.Running && Changes(out newDpi, out speed, out newSens, out manual, out auto);
             Invalidate(true);
         }
 
@@ -417,6 +457,7 @@ namespace DpiFinder
         {
             if (m.Msg == Program.ShowMessage) ShowMain();
             base.WndProc(ref m);
+            if (m.Msg == 0x1A && Visible) CheckPointer();      // WM_SETTINGCHANGE
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)
