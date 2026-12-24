@@ -25,7 +25,7 @@ namespace DpiFinder
             if (i < 0) return;
             string what = args[i + 1];
             if (what == "counts") { main.Shown += delegate { Counts(main); }; return; }
-            Native.PointerAccel = new[] { 0, 0, 0 };   // Wine 会对 SendInput 的移动也做加速，真实 Windows 的 Raw Input 不会
+            if (Native.OnWine) Native.PointerAccel = new[] { 0, 0, 0 };   // Wine 会对 SendInput 的移动也做加速
             if (what == "human") { main.Shown += delegate { Human(main, args[i + 2] == "fps" ? TestMode.Fps : TestMode.Desktop); }; return; }
             main.Shown += delegate
             {
@@ -129,7 +129,7 @@ namespace DpiFinder
                 if (n == 0) Native.PointerAccel = new[] { 6, 10, 1 };
                 if (n == 45) { log += "加速开：发出 800，收到 " + got + "\n"; got = 0; Native.PointerAccel = new[] { 0, 0, 0 }; }
                 if (n == 95) { t.Stop(); System.IO.File.WriteAllText("counts.txt", log + "加速关：发出 800，收到 " + got + "\n"); }
-                if (n % 50 < 40) Send(n % 2 == 0 ? 20 : 20, 0, 1);
+                if (n % 50 < 40) Send(20, 0, 1);
                 n++;
             };
             t.Start();

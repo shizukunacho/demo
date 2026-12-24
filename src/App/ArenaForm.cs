@@ -200,7 +200,7 @@ namespace DpiFinder
         void Click_(double time)
         {
             if (Error() > TSize / 2) { misses++; return; }
-            var move = Trajectory.Analyse(samples, time, TX, TY, TSize);
+            var move = Trajectory.Analyse(samples, time, TX, TY, TSize, Gain);
             var block = blocks[index];
             if (!block.Practice && trials.Count >= Warmup && combos[trials.Count].Index >= 3) KeepPath(block.Level);
             trials.Add(new Trial { Combo = combos[trials.Count], Time = time - shownAt, Misses = misses, Move = move });
@@ -229,6 +229,7 @@ namespace DpiFinder
                 Corrections = used.Average(t => t.Move.Corrections), Landing = used.Average(t => t.Move.Landing),
                 Overshoot = used.Average(t => t.Move.Overshoot ? 1.0 : 0), Stall = used.Average(t => t.Move.Stall ? 1.0 : 0),
                 Misses = used.Average(t => t.Misses),
+                Logs = used.OrderBy(t => t.Combo.Index).Select(t => Math.Round(Math.Log(t.Time), 4)).ToArray(),
             });
             index++;
             // 只保存完整的一轮，否则各档的练习程度不对等

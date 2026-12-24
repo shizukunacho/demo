@@ -34,12 +34,16 @@ namespace DpiFinder
             set
             {
 #if DEBUG
-                SpiSet(0x71, (uint)value, new IntPtr(value), 0);   // Wine 从第二个参数取值，仅测试时兼容
-#else
-                SpiSet(0x71, 0, new IntPtr(value), 0);
+                if (OnWine) { SpiSet(0x71, (uint)value, new IntPtr(value), 0); return; }   // Wine 从第二个参数取值
 #endif
+                SpiSet(0x71, 0, new IntPtr(value), 0);
             }
         }
+#if DEBUG
+        [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string n);
+        [DllImport("kernel32.dll")] static extern IntPtr GetProcAddress(IntPtr h, string n);
+        public static readonly bool OnWine = GetProcAddress(GetModuleHandle("ntdll.dll"), "wine_get_version") != IntPtr.Zero;
+#endif
         public static int[] PointerAccel
         {
             get { var v = new int[3]; SpiArr(3, 0, v, 0); return v; }

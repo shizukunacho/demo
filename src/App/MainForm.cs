@@ -207,13 +207,9 @@ namespace DpiFinder
         // ---- 测试 ----
         internal ArenaForm RunTest(TestMode mode)
         {
-            double[] levels = Fps.Levels;
-            if (mode == TestMode.Desktop)
-            {
-                var d = ShortTest.Analyse(Store.Desktop);
-                levels = ShortTest.DesktopLevels(d != null ? d.Best : CurrentLevel);
-            }
             var data = mode == TestMode.Desktop ? Store.Desktop : Store.Fps;
+            var last = ShortTest.Analyse(data);
+            double[] levels = mode == TestMode.Fps ? Fps.Levels(last) : ShortTest.DesktopLevels(last != null ? last.Best : CurrentLevel);
             Monitor.Suspended = true;
             var arena = new ArenaForm(mode, Store.Dpi, levels, Mouse, round => { data.AddRange(round); Store.Save(); });
             arena.FormClosed += delegate
@@ -306,7 +302,7 @@ namespace DpiFinder
                 double useDpi = r.HasDesktop ? r.Dpi : Store.Dpi;
                 a.Add(!r.HasFps ? "游戏灵敏度已按新 DPI 换算，瞄准手感不变。"
                     : useDpi < r.MinDpi ? string.Format("DPI 低于 {0} 时准星会跳像素，可以把 DPI 翻倍，同时把游戏灵敏度减半。", Units.RoundDpi(r.MinDpi))
-                    : r.FpsAtEdge ? "瞄准成绩在测试范围的边缘最好，请以此为起点按手感微调。"
+                    : r.FpsAtEdge ? "瞄准成绩在测试范围的边缘最好。" + (r.FpsAtLimit ? "请以此为起点按手感微调。" : "再测一次，程序会自动移动范围。")
                     : string.Format("瞄准时转一圈 {0:0} 到 {1:0} cm 都合适{2}。", r.CmLow, r.CmHigh, !r.KeepFps ? "" : Math.Abs(r.Sens - Store.Sens) < 0.0005 || r.Edpi <= 0 ? "，现在的手感不用改"
                         : "。现在的手感不用改，但换 DPI 后要把灵敏度改为 " + r.Sens.ToString("0.###")));
             }

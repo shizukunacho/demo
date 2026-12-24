@@ -49,7 +49,18 @@ namespace DpiFinder
     public static class Fps
     {
         public const double Fov = 103;                 // 水平视野
-        public static readonly double[] Levels = new double[] { 80, 57, 40, 28, 20, 14 }.Select(cm => 360 / cm).ToArray();
+        // 固定刻度，每档约 √2 倍（转一圈的厘米数）。首次测中间的 80 到 14 cm，覆盖常见设置
+        static readonly double[] Ladder = new double[] { 160, 113, 80, 57, 40, 28, 20, 14, 10, 7 }.Select(cm => Math.Round(360 / cm, 4)).ToArray();
+
+        /// <summary>要测的 6 档。以上次的建议为中心，最佳速度在范围外时会自动移过去。</summary>
+        public static double[] Levels(Decision last)
+        {
+            int k = last == null ? 4 : Enumerable.Range(0, Ladder.Length).OrderBy(i => Math.Abs(Math.Log(Ladder[i] / last.Best))).First();
+            return Ladder.Skip(Math.Max(0, Math.Min(Ladder.Length - 6, k - 2))).Take(6).ToArray();
+        }
+
+        /// <summary>已经测到刻度的尽头，再测也不会移动范围。</summary>
+        public static bool AtLimit(Decision d) { return d.Best < 3 ? d.Levels[0] <= Ladder[0] : d.Levels[d.Levels.Length - 1] >= Ladder[Ladder.Length - 1]; }
     }
 
     /// <summary>短测试的档位与分析。</summary>
@@ -66,13 +77,40 @@ namespace DpiFinder
             return Enumerable.Range(k - 2, 6).Select(i => Math.Round(100 * Math.Pow(2, i / 2.0))).ToArray();
         }
 
+        /// <summary>
+        /// 每组的平均 ln(用时)，压住走神造成的异常慢点击：先扣除组合难度和整组快慢，
+        /// 超出正常波动 2.5 倍的部分截掉。门槛对所有档位相同，不会偏向某一档。
+        /// </summary>
+        public static double[] Times(IList<BlockRecord> blocks)
+        {
+            var y = blocks.Select(b => b.LogTime).ToArray();
+            int combos = blocks.Where(b => b.Logs != null).Select(b => b.Logs.Length).DefaultIfEmpty(0).Max();
+            var use = Enumerable.Range(0, blocks.Count).Where(i => blocks[i].Logs != null && blocks[i].Logs.Length == combos).ToArray();
+            if (combos == 0 || use.Length < 6) return y;
+            var hard = new double[combos]; var whole = new double[blocks.Count];
+            for (int pass = 0; pass < 4; pass++)
+            {
+                for (int c = 0; c < combos; c++) hard[c] = Median(use.Select(i => blocks[i].Logs[c] - whole[i]));
+                foreach (int i in use) whole[i] = Median(blocks[i].Logs.Select((t, c) => t - hard[c]));
+            }
+            double limit = 2.5 * 1.4826 * Median(use.SelectMany(i => blocks[i].Logs.Select((t, c) => Math.Abs(t - hard[c] - whole[i]))));
+            foreach (int i in use) y[i] = blocks[i].Logs.Select((t, c) => Math.Min(t, hard[c] + whole[i] + limit)).Average();
+            return y;
+        }
+
+        static double Median(IEnumerable<double> v)
+        {
+            var a = v.OrderBy(x => x).ToArray(); int n = a.Length;
+            return n % 2 == 1 ? a[n / 2] : (a[n / 2 - 1] + a[n / 2]) / 2;
+        }
+
         public static Decision Analyse(IList<BlockRecord> blocks)
         {
-            var rounds = blocks.Select(b => b.Round).Distinct().ToList();
-            var d = Stats.Decide(blocks.Select(b => new Unit
+            var rounds = blocks.Select(b => b.Round).Distinct().ToList(); var y = Times(blocks);
+            var d = Stats.Decide(blocks.Select((b, i) => new Unit
             {
                 Level = b.Level,
-                Y = b.LogTime,
+                Y = y[i],
                 Preference = (b.Feel == 2 ? 2 : 1) / (1 + b.Corrections),
                 // 每轮一个哑变量，排除越练越熟和疲劳
                 Nuisance = rounds.Skip(1).Select(r => r == b.Round ? 1.0 : 0).ToArray(),
@@ -144,7 +182,7 @@ namespace DpiFinder
     /// <summary>综合各项结果得出的最终设置。</summary>
     public sealed class Recommendation
     {
-        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, DesktopReliable, FpsReliable, FpsAtEdge;
+        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, DesktopReliable, FpsReliable, FpsAtEdge, FpsAtLimit;
         public double Dpi, DpiLow, DpiHigh, DpiConfidence;
         public double Cm360, CmLow, CmHigh, FpsConfidence, Edpi, Sens, MinDpi;
 
@@ -173,7 +211,7 @@ namespace DpiFinder
             var f = ShortTest.Analyse(s.Fps);
             if (f != null)
             {
-                r.HasFps = true; r.FpsReliable = f.Reliable; r.FpsAtEdge = f.Outside;
+                r.HasFps = true; r.FpsReliable = f.Reliable; r.FpsAtEdge = f.Outside; r.FpsAtLimit = Fps.AtLimit(f);
                 r.KeepFps = cm > 0 && Keep(f, 360 / cm);
                 r.Cm360 = r.KeepFps ? cm : 360 / f.Best;
                 r.FpsConfidence = f.ProbAt(360 / r.Cm360);

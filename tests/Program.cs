@@ -24,7 +24,7 @@ static class Program
             x = Math.Round(x);
             if (x != last) { s.Add(new Sample(t, x, 0)); last = x; }
         }
-        return Trajectory.Analyse(s, end, target, 0, width);
+        return Trajectory.Analyse(s, end, target, 0, width, 1);
     }
 
     static void Units_()
@@ -38,6 +38,21 @@ static class Program
         var clutch = Move(900, 20, (0, 300, 450), (550, 300, 450));
         Check(clutch.Stall && !clutch.Overshoot, "中途抬鼠标");
         Check(!Move(500, 20, (0, 350, 490), (600, 150, 10)).Stall, "到目标旁边再停顿不算抬鼠标");
+
+        // 手的动作相同时，倍率高低（计数粗细）不应改变轨迹分析的结果
+        var fine = Coarse(.5); var coarse = Coarse(5.66);
+        Check(Math.Abs(fine.corrections - coarse.corrections) < .12 && fine.stalls > .97 && coarse.stalls > .97,
+            string.Format("计数粗细不影响轨迹分析：修正 {0:0.00} 与 {1:0.00} 次，停顿检出 {2:P0} 与 {3:P0}", fine.corrections, coarse.corrections, fine.stalls, coarse.stalls));
+
+        // 走神：一次点击多花 3 秒，不应改变这一组的成绩
+        var calm = Session(new Random(5), ShortTest.DesktopLevels(800), v => 0, 0, .05, .3, 0); double before = ShortTest.Times(calm)[4];
+        double raw = calm[4].Logs.Average(); calm[4].Logs[2] = Math.Log(Math.Exp(calm[4].Logs[2]) + 3000); raw = calm[4].Logs.Average() - raw;
+        double left = ShortTest.Times(calm)[4] - before;
+        Check(raw > .1 && left < raw / 2, string.Format("一次走神的影响减少一半以上：{0:0.000} 降到 {1:0.000}", raw, left));
+
+        Check(Fps.Levels(null).Select(l => Math.Round(360 / l)).SequenceEqual(new double[] { 80, 57, 40, 28, 20, 14 }), "FPS 首次档位");
+        Check(Fps.Levels(new Decision { Best = 360 / 14.0 }).Select(l => Math.Round(360 / l)).SequenceEqual(new double[] { 40, 28, 20, 14, 10, 7 })
+            && Fps.Levels(new Decision { Best = 360 / 80.0 }).Select(l => Math.Round(360 / l)).First() == 160, "FPS 范围随上次结果移动");
 
         Check(Near(Units.Cm360(800, 0.022), 51.95, .01), "eDPI 800 的 CS2 约为 51.95 cm/360");
         Check(Near(Units.Edpi(Units.Cm360(280, .07), .022), 280 * .07 / .022, 1e-6), "Valorant 与 CS2 互相换算");
@@ -53,6 +68,8 @@ static class Program
         File.WriteAllText(file, "{坏"); Check(Store.Load(file).Dpi == 800 && File.Exists(file + ".broken"), "数据损坏时保留备份");
         File.WriteAllText(file, "{\"Dpi\":1600}"); var part = Store.Load(file);
         Check(part.Dpi == 1600 && part.Days != null && part.Monitor.Arms != null, "数据缺少字段时补默认值");
+        File.WriteAllText(file, "{\"Fps\":[{\"Level\":6.315789473684211}]}");
+        Check(Fps.Levels(null).Contains(Store.Load(file).Fps[0].Level), "旧数据的 FPS 档位能与新数据合并");
         Directory.Delete(dir, true);
 
         // 换 DPI 后 eDPI 不变
@@ -79,23 +96,81 @@ static class Program
         return o;
     }
 
+    /// <summary>一次测试（3 轮 6 档，每组 9 次点击）。lapse：每次点击走神的概率，走神多花 0.5 到 4 秒。</summary>
+    static List<BlockRecord> Session(Random r, double[] levels, Func<double, double> loss, int number, double blockSd, double trialSd, double lapse)
+    {
+        var o = new List<BlockRecord>(); double day = .05 * Stats.Gauss(r);
+        for (int k = 0; k < ShortTest.Rounds; k++)
+            foreach (var v in levels)
+            {
+                double block = 6.2 + loss(v) + day - .04 * Math.Log(1 + number * 3 + k) + blockSd * Stats.Gauss(r);
+                var logs = Enumerable.Range(0, 9).Select(c =>
+                {
+                    double t = Math.Exp(block + .25 * (c / 3) + .2 * (2 - c % 3) + trialSd * Stats.Gauss(r));
+                    return Math.Log(r.NextDouble() < lapse ? t + 500 + 3500 * r.NextDouble() : t);
+                }).ToArray();
+                o.Add(new BlockRecord { Round = number + "-" + k, Level = v, Feel = 2, LogTime = logs.Average(), Logs = logs });
+            }
+        return o;
+    }
+
+    /// <summary>同一批手部动作按不同粗细取整后，检出的平均修正次数和停顿比例。</summary>
+    static (double corrections, double stalls) Coarse(double grain)
+    {
+        double corrections = 0, stalls = 0; const int N = 600;
+        for (int i = 0; i < N; i++)
+        {
+            var r = new Random(i); double D = 672 * (1 + i % 2), t = 60, pos = 0; bool lift = i % 4 == 0;
+            var parts = new List<(double t, double d, double dx)>();
+            void Go(double to, double ms, double rest) { parts.Add((t, ms, to - pos)); pos = to; t += ms + rest; }
+            if (lift) Go(.45 * D, 350, 170);
+            Go((.88 + .2 * r.NextDouble()) * D, 420, 40);
+            if (r.Next(2) == 0) Go(D + (D - pos) * -.35, 170, 40);
+            Go(D, 170, 80);
+            double phase = 6 * r.NextDouble(), hz = 8 + 3 * r.NextDouble(); long last = 0; var s = new List<Sample> { new Sample(0, 0, 0) };
+            for (double q = 0; q < t; q++)
+            {
+                double x = .35 * grain * Math.Sin(2 * Math.PI * hz * q / 1000 + phase);   // 手抖
+                foreach (var p in parts) { double u = Math.Clamp((q - p.t) / p.d, 0, 1); x += p.dx * u * u * u * (10 - 15 * u + 6 * u * u); }
+                long c = (long)Math.Round(x / grain); if (c != last) { last = c; s.Add(new Sample(q, c * grain, 0)); }
+            }
+            var m = Trajectory.Analyse(s, t, D, 0, 16, grain);
+            corrections += m.Corrections; if (lift && m.Stall) stalls++;
+        }
+        return (corrections / N, stalls / (N / 4));
+    }
+
     static void Simulate()
     {
-        Console.WriteLine("\n短测试模拟（组间波动 5%，单次点击波动 30%，每格 300 个模拟用户）");
-        Console.WriteLine("用户类型\t轮数\t建议真的够好\t程序自称的把握\t判为可靠\t误判为可靠");
-        double worst = 0;
-        foreach (var (name, best, slow, fast) in new[] { ("L形,偏800", 800.0, .12, .03), ("山峰,800", 800, .08, .08), ("山峰,1300", 1300, .12, .08), ("最快档外", 3200, .08, .08), ("几乎没差别", 900, .01, .01) })
-            foreach (int rounds in new[] { 3, 6, 9 })
+        double worst = 0, good = 1;
+        foreach (var (noise, lapse, title) in new[] { (.05, .02, "发挥稳定（组间波动 5%）"), (.10, .02, "发挥不稳（组间波动 10%）") })
+        {
+            Console.WriteLine("\n短测试模拟：" + title + "，单次点击波动 30%，2% 的点击走神，每类 300 个模拟用户");
+            Console.WriteLine("用户类型\t轮数\t建议真的够好\t程序自称的把握\t判为可靠\t误判为可靠");
+            foreach (var (name, best, slow, fast, fps) in new[] { ("L形,偏800", 800.0, .12, .03, false), ("山峰,800", 800, .08, .08, false), ("山峰,1300", 1300, .12, .08, false),
+                ("范围外偏快", 3200, .08, .08, false), ("范围外偏慢", 283, .12, .08, false), ("几乎没差别", 900, .01, .01, false), ("FPS,35cm", 360 / 35.0, .12, .08, true), ("FPS,10cm", 36, .12, .08, true) })
             {
-                var res = new (bool ok, double conf, bool rel)[300];
-                Parallel.For(0, res.Length, i =>
+                var res = new (bool ok, double conf, bool rel)[3, 300];
+                Parallel.For(0, 300, i =>
                 {
-                    var levels = ShortTest.DesktopLevels(800); Func<double, double> f = v => Loss(v, best, slow, fast);
-                    var d = ShortTest.Analyse(Blocks(new Random(i * 7919 + rounds), levels, f, rounds, .05, .3));
-                    res[i] = (f(d.Best) - levels.Min(f) <= Math.Log(1.05), d.Confidence, d.Reliable);
+                    var r = new Random(i * 7919 + 3); Func<double, double> f = v => Loss(v, best, slow, fast);
+                    var data = new List<BlockRecord>(); Decision d = null;
+                    for (int n = 0; n < 3; n++)      // 与程序相同：下一次以上次的建议为中心
+                    {
+                        data.AddRange(Session(r, fps ? Fps.Levels(d) : ShortTest.DesktopLevels(d != null ? d.Best : 800), f, n, noise, .3, lapse));
+                        d = ShortTest.Analyse(data);
+                        res[n, i] = (f(d.Best) <= Math.Log(1.05), d.Confidence, d.Reliable);   // 与真正的最佳速度比，不是与测过的最好一档比
+                    }
                 });
-                Report(name, rounds, res, ref worst);
+                for (int n = 0; n < 3; n++)
+                {
+                    var q = Enumerable.Range(0, 300).Select(i => res[n, i]).ToArray();
+                    Report(name, n * 3 + 3, q, ref worst);
+                    if (n == 1) good = Math.Min(good, q.Average(z => z.ok ? 1.0 : 0));
+                }
             }
+            if (noise < .06) Check(good >= .97, "发挥稳定时，测两次后每类用户都有 97% 以上得到够好的建议：最低 " + good.ToString("P1"));
+        }
         Console.WriteLine("\n日常监测模拟（3 档、每天 300 次有效移动、日间波动 5%，按程序的停止规则）");
         Console.WriteLine("用户类型\t平均天数\t建议真的够好\t程序自称的把握\t判为可靠\t误判为可靠");
         foreach (var (name, best, slow, fast) in new[] { ("山峰,800", 800.0, .3, .3), ("最好在慢侧", 560, .3, .3), ("几乎没差别", 800, .02, .02) })

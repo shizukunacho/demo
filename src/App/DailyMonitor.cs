@@ -175,7 +175,7 @@ namespace DpiFinder
             var day = Day;
             if (day == null || buffer.Count < 4 || t - lastMove > MaxDwellMs) return null;
             double time = t - buffer[0].T;
-            var m = Trajectory.Analyse(buffer, t, p.X, p.Y, 16);
+            var m = Trajectory.Analyse(buffer, t, p.X, p.Y, 16, Math.Max(1, Units.Multiplier(day.Speed)));
             if (m.Distance < MinDistance || time > MaxMs || m.PathRatio > MaxPathRatio) return null;
             return () => day.Add(m.Distance, time, m);
         }

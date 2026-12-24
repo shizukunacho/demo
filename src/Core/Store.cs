@@ -15,6 +15,7 @@ namespace DpiFinder
         [DataMember] public double Level;      // 桌面：等效 DPI；FPS：每厘米转动角度
         [DataMember] public double LogTime;
         [DataMember] public double Time, SmallTime, Corrections, Landing, Overshoot, Stall, Misses;
+        [DataMember] public double[] Logs;     // 每次点击的 ln(用时)，按“距离 × 大小”组合排列
         [DataMember] public int Feel;          // 1 太慢 2 刚好 3 太快
     }
 
@@ -98,6 +99,7 @@ namespace DpiFinder
                 catch (SerializationException) { File.Copy(path, path + ".broken", true); }
             }
             s = s ?? new Store();
+            foreach (var b in s.Fps) b.Level = Math.Round(b.Level, 4);   // 旧数据没有取整，对不上现在的档位
             s.path = path;
             return s;
         }

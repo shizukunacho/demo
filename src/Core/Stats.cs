@@ -136,8 +136,10 @@ namespace DpiFinder
                 double mean = draw.Average();
                 for (int i = 0; i < L; i++) rel[i][d] = draw[i] - mean;
                 var fit = Unimodal(draw, weight);
-                double min = fit.Min();
-                if (L > 2 && Math.Min(fit[0], fit[L - 1]) < fit.Skip(1).Take(L - 2).Min() - 0.01) edge++;
+                double inner = double.MaxValue;
+                for (int i = 1; i < L - 1; i++) inner = Math.Min(inner, fit[i]);
+                double min = Math.Min(inner, Math.Min(fit[0], fit[L - 1]));
+                if (L > 2 && min < inner - 0.01) edge++;
                 for (int i = 0; i < L; i++) if (fit[i] - min <= Math.Log(1 + Tolerance)) good[i]++;
             }
 
@@ -174,32 +176,34 @@ namespace DpiFinder
         /// <summary>先降后升的保序回归。只假设“太慢和太快都不会更好”，不假设曲线左右对称。</summary>
         public static double[] Unimodal(double[] y, double[] w)
         {
-            double[] best = null; double bestSse = double.MaxValue;
-            for (int m = 0; m < y.Length; m++)
+            int n = y.Length;
+            var fit = new double[n]; var best = new double[n]; double bestSse = double.MaxValue;
+            var val = new double[n]; var wt = new double[n]; var len = new int[n];
+            for (int m = 0; m < n; m++)
             {
-                var left = Isotonic(y.Take(m + 1).Select(v => -v).ToArray(), w.Take(m + 1).ToArray()).Select(v => -v);
-                var fit = left.Concat(Isotonic(y.Skip(m + 1).ToArray(), w.Skip(m + 1).ToArray())).ToArray();
+                Isotonic(y, w, 0, m + 1, -1, fit, val, wt, len);
+                Isotonic(y, w, m + 1, n, 1, fit, val, wt, len);
                 double sse = 0;
-                for (int i = 0; i < y.Length; i++) sse += w[i] * (fit[i] - y[i]) * (fit[i] - y[i]);
-                if (sse < bestSse - 1e-12) { bestSse = sse; best = fit; }
+                for (int i = 0; i < n; i++) sse += w[i] * (fit[i] - y[i]) * (fit[i] - y[i]);
+                if (sse < bestSse - 1e-12) { bestSse = sse; var t = best; best = fit; fit = t; }
             }
             return best;
         }
 
-        static double[] Isotonic(double[] y, double[] w)
+        // 对 y[from..to) 做保序回归（sign = 1 递增，-1 递减），写入 fit。val、wt、len 是反复使用的工作区
+        static void Isotonic(double[] y, double[] w, int from, int to, int sign, double[] fit, double[] val, double[] wt, int[] len)
         {
-            var val = new List<double>(); var wt = new List<double>(); var len = new List<int>();
-            for (int i = 0; i < y.Length; i++)
+            int k = 0;
+            for (int i = from; i < to; i++)
             {
-                val.Add(y[i]); wt.Add(w[i]); len.Add(1);
-                for (int k = val.Count - 1; k > 0 && val[k - 1] > val[k]; k--)
+                val[k] = sign * y[i]; wt[k] = w[i]; len[k] = 1; k++;
+                for (; k > 1 && val[k - 2] > val[k - 1]; k--)
                 {
-                    double s = wt[k - 1] + wt[k];
-                    val[k - 1] = (val[k - 1] * wt[k - 1] + val[k] * wt[k]) / s; wt[k - 1] = s; len[k - 1] += len[k];
-                    val.RemoveAt(k); wt.RemoveAt(k); len.RemoveAt(k);
+                    double s = wt[k - 2] + wt[k - 1];
+                    val[k - 2] = (val[k - 2] * wt[k - 2] + val[k - 1] * wt[k - 1]) / s; wt[k - 2] = s; len[k - 2] += len[k - 1];
                 }
             }
-            return val.SelectMany((v, i) => Enumerable.Repeat(v, len[i])).ToArray();
+            for (int j = 0, i = from; j < k; j++) for (int c = 0; c < len[j]; c++) fit[i++] = sign * val[j];
         }
 
         static double[,] Sub(double[,] a, int n)
@@ -211,24 +215,24 @@ namespace DpiFinder
 
         static double[,] Invert(double[,] a)
         {
-            int n = a.GetLength(0);
-            var m = new double[n, 2 * n];
-            for (int i = 0; i < n; i++) { for (int j = 0; j < n; j++) m[i, j] = a[i, j]; m[i, n + i] = 1; }
+            int n = a.GetLength(0), w = 2 * n;
+            var m = new double[n][];
+            for (int i = 0; i < n; i++) { m[i] = new double[w]; for (int j = 0; j < n; j++) m[i][j] = a[i, j]; m[i][n + i] = 1; }
             for (int c = 0; c < n; c++)
             {
                 int p = c;
-                for (int r = c + 1; r < n; r++) if (Math.Abs(m[r, c]) > Math.Abs(m[p, c])) p = r;
-                for (int j = 0; j < 2 * n; j++) { double t = m[c, j]; m[c, j] = m[p, j]; m[p, j] = t; }
-                double d = m[c, c];
-                for (int j = 0; j < 2 * n; j++) m[c, j] /= d;
+                for (int r = c + 1; r < n; r++) if (Math.Abs(m[r][c]) > Math.Abs(m[p][c])) p = r;
+                var pivot = m[p]; m[p] = m[c]; m[c] = pivot;
+                double d = pivot[c];
+                for (int j = c; j < w; j++) pivot[j] /= d;
                 for (int r = 0; r < n; r++)
                 {
-                    double k = m[r, c];
-                    if (r != c && k != 0) for (int j = 0; j < 2 * n; j++) m[r, j] -= k * m[c, j];
+                    var row = m[r]; double k = row[c];
+                    if (r != c && k != 0) for (int j = c; j < w; j++) row[j] -= k * pivot[j];
                 }
             }
             var o = new double[n, n];
-            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) o[i, j] = m[i, n + j];
+            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) o[i, j] = m[i][n + j];
             return o;
         }
 

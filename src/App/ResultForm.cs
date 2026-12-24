@@ -15,16 +15,17 @@ namespace DpiFinder
         public string[] Head; public List<string[]> Rows; public List<string> Notes = new List<string>();
         public Dictionary<double, List<PointF[]>> Paths;
 
-        public static ResultView FromShort(string title, string xTitle, IList<BlockRecord> blocks, double current, Func<double, string> name, bool moves, Dictionary<double, List<PointF[]>> paths)
+        public static ResultView FromShort(string title, string xTitle, IList<BlockRecord> blocks, double current, Func<double, string> name, bool isDpi, Dictionary<double, List<PointF[]>> paths)
         {
             var d = ShortTest.Analyse(blocks);
             if (d == null) return null;
-            var v = new ResultView { Title = title, XTitle = xTitle, D = d, Current = current, Name = name, Paths = paths, IsDpi = moves };
-            v.Head = new[] { "速度", "平均用时", "小目标", "冲过头", "中途停顿", "修正次数", "点偏", "刚好" };
+            var v = new ResultView { Title = title, XTitle = xTitle, D = d, Current = current, Name = name, Paths = paths, IsDpi = isDpi };
+            v.Head = new[] { "速度", "一般用时", "小目标", "冲过头", "中途停顿", "修正次数", "点偏", "刚好" };
+            var times = ShortTest.Times(blocks);
             v.Rows = d.Levels.Select(l =>
             {
                 var b = blocks.Where(x => x.Level == l).ToList();
-                return new[] { name(l), Ms(b.Average(x => x.Time)), Ms(b.Average(x => x.SmallTime)), Pct(b.Average(x => x.Overshoot)), Pct(b.Average(x => x.Stall)),
+                return new[] { name(l), Ms(Math.Exp(times.Where((t, i) => blocks[i].Level == l).Average())), Ms(b.Average(x => x.SmallTime)), Pct(b.Average(x => x.Overshoot)), Pct(b.Average(x => x.Stall)),
                     b.Average(x => x.Corrections).ToString("0.0"), b.Average(x => x.Misses).ToString("0.0"), b.Count(x => x.Feel == 2) + "/" + b.Count };
             }).ToList();
 
@@ -41,9 +42,9 @@ namespace DpiFinder
                 v.Notes.Add(string.Format("{0}（{1}）：估计比最快档慢 {2}。{3}", i == 0 ? "最慢档" : "最快档", name(l), Pct(Math.Max(0, d.Slower[i])),
                     why.Count > 0 ? "轨迹显示" + string.Join("；", why) + "。" : "轨迹没有明显差别。"));
             }
-            if (d.Outside) v.Notes.Insert(0, moves
+            if (d.Outside) v.Notes.Insert(0, isDpi || !Fps.AtLimit(d)
                 ? "最佳速度可能在测试范围之外。再测一次，程序会自动移动范围。"
-                : "你在测试范围的边缘表现最好。这个范围已覆盖常见设置，建议以边缘值为起点，再按手感微调。");
+                : "你在测试范围的边缘表现最好，而且已经到了程序能测的极限。请以边缘值为起点，再按手感微调。");
             else if (d.Preliminary) v.Notes.Insert(0, "只测了一次，属于初步结果。改天再测一次，多次成绩会自动合并。");
             else if (!d.Reliable) v.Notes.Insert(0, d.Prob.Min() > .5 ? "各档差别很小，速度对你影响不大。" : "把握还不够，再测一次会更准。");
             return v;

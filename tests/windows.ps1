@@ -1,0 +1,64 @@
+﻿# 在真实 Windows 上启动程序，由调试版自带的模拟用户操作，再核对结果。会临时改动本机的指针速度，只用于测试机。
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type 'using System.Runtime.InteropServices; public static class Spi {
+  [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint u, ref int v, uint f);
+  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")] static extern bool Arr(uint a, uint u, int[] v, uint f);
+  public static int Speed() { int v = 0; SystemParametersInfo(0x70, 0, ref v, 0); return v; }
+  public static string Accel() { var v = new int[3]; Arr(3, 0, v, 0); return string.Join(",", v); } }'
+$debug = Resolve-Path src/bin/Debug/net48/DpiFinder.exe
+$release = Resolve-Path src/bin/Release/net48/DpiFinder.exe
+$data = "$env:LOCALAPPDATA/DpiFinder/data.json"
+New-Item -ItemType Directory -Force shots | Out-Null
+$script:failed = 0
+function Check($ok, $text) { if ($ok) { "::notice::OK $text" } else { $script:failed++; "::error::FAIL $text" } }
+function Shot($name) {
+  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $i.Save("$PWD/shots/$name.png") }
+function Seed($json) { New-Item -ItemType Directory -Force (Split-Path $data) | Out-Null; [IO.File]::WriteAllText($data, $json) }
+function Read-Data { for ($k = 0; $k -lt 5; $k++) { try { return Get-Content $data -Raw | ConvertFrom-Json } catch { Start-Sleep -Milliseconds 300 } } }
+function End($p) { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
+
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+"::notice::$([Environment]::OSVersion.VersionString), screen $($b.Width)x$($b.Height), pointer speed $([Spi]::Speed()), accel $([Spi]::Accel())"
+
+# 1. Raw Input 不受加速影响
+Seed '{"Dpi":800}'
+$p = Start-Process $debug '--bot counts' -PassThru; Start-Sleep 12; End $p
+$c = if (Test-Path counts.txt) { ([regex]::Matches((Get-Content counts.txt -Raw -Encoding UTF8), '\d+') | ForEach-Object Value) -join ' ' } else { 'none' }
+Check ($c -eq '800 800 800 800') "raw counts, accel on then off (sent, got, sent, got): $c"
+
+# 2. 两种测试都能完整做完
+foreach ($m in 'desktop', 'fps') {
+  Seed '{"Dpi":800,"Game":"CS2 / CS:GO","Sens":1.2}'
+  $p = Start-Process $debug "--bot $m" -PassThru; $n = 0; $key = if ($m -eq 'fps') { 'Fps' } else { 'Desktop' }
+  Start-Sleep 5; Shot "$m-running"
+  for ($t = 0; $t -lt 90 -and $n -lt 18; $t += 2) { Start-Sleep 2; $n = @((Read-Data).$key).Count }
+  Start-Sleep 3; Shot "$m-result"
+  Check ($n -eq 18 -and !$p.HasExited) "$m test saved $n of 18 blocks in about $t s"
+  End $p
+}
+
+# 3. 日常监测：换速度、记录移动、崩溃后恢复
+$before = [Spi]::Speed(); $accel = [Spi]::Accel()
+Seed '{"Dpi":800}'
+$p = Start-Process $debug '--bot daily' -PassThru; Start-Sleep 5
+$d = Read-Data; $during = [Spi]::Speed()
+Check ($d.Days[0].Speed -eq $during -and [Spi]::Accel() -eq '0,0,0') "monitoring applied speed $during (planned $($d.Days[0].Speed)), accel $([Spi]::Accel())"
+Check ($d.Original.Speed -eq $before) "original speed $before saved as $($d.Original.Speed)"
+Shot 'daily'; Start-Sleep 40; End $p
+$d = Read-Data; $o = $d.Original
+Check ($d.Days[0].N -gt 0) "monitoring recorded $($d.Days[0].N) moves after skipping $($d.Days[0].Skipped)"
+"::notice::after killing the app: speed $([Spi]::Speed()), accel $([Spi]::Accel()), saved original $($o.Speed)"
+$d.Monitor.Running = $false; $d.Original = @{ Speed = $before; Accel = @($accel -split ',' | ForEach-Object { [int]$_ }) }
+Seed ($d | ConvertTo-Json -Depth 9)
+$p = Start-Process $release '--tray' -PassThru; Start-Sleep 5
+Check ([Spi]::Speed() -eq $before -and [Spi]::Accel() -eq $accel) "release build restored speed $([Spi]::Speed()), accel $([Spi]::Accel())"
+End $p
+
+# 4. 正式版正常启动
+Seed '{"Dpi":800}'
+$p = Start-Process $release -PassThru; Start-Sleep 5; Shot 'release'
+Check (!$p.HasExited) 'release build starts and keeps running'
+End $p
+exit $script:failed

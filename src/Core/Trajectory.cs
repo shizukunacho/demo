@@ -28,8 +28,11 @@ namespace DpiFinder
         const double NoiseFloor = 0.05;    // 低于峰值速度 5% 视为静止
         const double ValleyRatio = 0.6;    // 两峰之间的谷低于较小峰的 60% 才算两次移动
         const double StallMs = 100;
+        const double MinCounts = 1.5;      // 位移不到 1.5 个鼠标计数的峰是取整或手抖，不算修正
+        const double StillRate = 0.6;      // 每 10 ms 不到 0.6 个计数视为静止
 
-        public static MoveStats Analyse(IList<Sample> raw, double endTime, double tx, double ty, double width)
+        /// <param name="grain">一个鼠标计数对应的像素或角度。倍率越高计数越粗，不考虑它会把高速档的取整误差当成修正。</param>
+        public static MoveStats Analyse(IList<Sample> raw, double endTime, double tx, double ty, double width, double grain)
         {
             var r = new MoveStats();
             var s0 = raw[0];
@@ -77,15 +80,20 @@ namespace DpiFinder
             if (peak <= 0) { r.Landing = 0; return r; }
 
             var peaks = FindPeaks(v, peak * NoiseFloor);
+            for (int i = peaks.Count - 1; i > 0; i--)
+            {
+                int a = ValleyBetween(v, peaks[i - 1], peaks[i]), b = i + 1 < peaks.Count ? ValleyBetween(v, peaks[i], peaks[i + 1]) : n - 1;
+                if (Hypot(x[b] - x[a], y[b] - y[a]) < MinCounts * grain) peaks.RemoveAt(i);
+            }
             int first = peaks.FindIndex(p => v[p] >= peak * 0.2);
             r.Corrections = peaks.Count - first - 1;
             int end = first + 1 < peaks.Count ? ValleyBetween(v, peaks[first], peaks[first + 1]) : n - 1;
             r.Landing = ((x[end] - s0.X) * ux + (y[end] - s0.Y) * uy) / r.Distance;
 
-            double far = Math.Max(2 * width, 0.15 * r.Distance), still = 0;
+            double far = Math.Max(2 * width, 0.15 * r.Distance), slow = Math.Max(peak * NoiseFloor, StillRate * grain), still = 0;
             for (int i = peaks[first]; i < n; i++)
             {
-                bool stopped = v[i] < peak * NoiseFloor && Hypot(tx - x[i], ty - y[i]) > far;
+                bool stopped = v[i] < slow && Hypot(tx - x[i], ty - y[i]) > far;
                 still = stopped ? still + Step : 0;
                 if (still >= StallMs) { r.Stall = true; break; }
             }
