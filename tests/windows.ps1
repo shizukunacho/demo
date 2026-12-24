@@ -22,7 +22,8 @@ function Read-Data { for ($k = 0; $k -lt 5; $k++) { try { return Get-Content $da
 function End($p) { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
 
 try {
-try { Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 3 } catch { "resolution unchanged: $_" }
+function Resize($w, $h) { try { Set-DisplayResolution -Width $w -Height $h -Force; Start-Sleep 3 } catch { "resolution unchanged: $_" } }
+Resize 1920 1080
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 Note "$([Environment]::OSVersion.VersionString), screen $($b.Width)x$($b.Height), pointer speed $([Spi]::Speed()), accel $([Spi]::Accel())"
 
@@ -44,6 +45,14 @@ foreach ($m in 'desktop', 'fps') {
   Note "$m painting: $(if (Test-Path paint.txt) { Get-Content paint.txt } else { 'not measured' })"
   End $p
 }
+
+# 高分辨率下的绘制耗时（虚拟机支持的话）
+Resize 3840 2160; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+Seed '{"Dpi":800,"Game":"CS2 / CS:GO","Sens":1.2}'; Remove-Item paint.txt -ErrorAction Ignore
+$p = Start-Process $debug '--bot fps' -PassThru
+for ($t = 0; $t -lt 90 -and !(Test-Path paint.txt); $t += 2) { Start-Sleep 2 }
+Note "fps painting at $($b.Width)x$($b.Height): $(if (Test-Path paint.txt) { Get-Content paint.txt } else { 'not finished in time' })"
+End $p; Resize 1920 1080
 
 # 3. 日常监测：换速度、记录移动、崩溃后恢复
 [Spi]::SetAccel(6, 10, 1)      # 先打开加速，才能验证它会被关掉再恢复

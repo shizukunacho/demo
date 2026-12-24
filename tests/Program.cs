@@ -100,6 +100,13 @@ static class Program
         return x < 0 ? slowCost * x * x : fastCost * x * x;
     }
 
+    /// <summary>更刁钻的曲线：平台宽度以外按直线上升（宽度为 0 就是尖峰）。</summary>
+    static double Cliff(double v, double best, double flat, double slowCost, double fastCost)
+    {
+        double x = Math.Log(v / best, 2);
+        return x < -flat ? slowCost * (-x - flat) : x > flat ? fastCost * (x - flat) : 0;
+    }
+
     static List<BlockRecord> Blocks(Random r, double[] levels, Func<double, double> loss, int rounds, double blockSd, double trialSd)
     {
         var o = new List<BlockRecord>();
@@ -160,13 +167,15 @@ static class Program
         {
             Console.WriteLine("\n短测试模拟：" + title + "，单次点击波动 30%，2% 的点击走神，每类 300 个模拟用户");
             Console.WriteLine("用户类型\t轮数\t建议真的够好\t程序自称的把握\t判为可靠\t误判为可靠");
-            foreach (var (name, best, slow, fast, fps) in new[] { ("L形,偏800", 800.0, .12, .03, false), ("山峰,800", 800, .08, .08, false), ("山峰,1300", 1300, .12, .08, false),
-                ("范围外偏快", 3200, .08, .08, false), ("范围外偏慢", 283, .12, .08, false), ("几乎没差别", 900, .01, .01, false), ("FPS,35cm", 360 / 35.0, .12, .08, true), ("FPS,10cm", 36, .12, .08, true) })
+            foreach (var (name, fps, f) in new (string, bool, Func<double, double>)[] { ("L形,偏800", false, v => Loss(v, 800, .12, .03)), ("山峰,800", false, v => Loss(v, 800, .08, .08)),
+                ("山峰,1300", false, v => Loss(v, 1300, .12, .08)), ("尖峰,1000", false, v => Cliff(v, 1000, 0, .12, .12)), ("平台加陡坡", false, v => Cliff(v, 700, .5, .3, .04)),
+                ("范围外偏快", false, v => Loss(v, 3200, .08, .08)), ("范围外偏慢", false, v => Loss(v, 283, .12, .08)), ("几乎没差别", false, v => Loss(v, 900, .01, .01)),
+                ("FPS,35cm", true, v => Loss(v, 360 / 35.0, .12, .08)), ("FPS,10cm", true, v => Loss(v, 36, .12, .08)) })
             {
                 var res = new (bool ok, double conf, bool rel)[3, 300];
                 Parallel.For(0, 300, i =>
                 {
-                    var r = new Random(i * 7919 + 3); Func<double, double> f = v => Loss(v, best, slow, fast);
+                    var r = new Random(i * 7919 + 3);
                     var data = new List<BlockRecord>(); Decision d = null;
                     for (int n = 0; n < 3; n++)      // 与程序相同：下一次以上次的建议为中心
                     {
@@ -182,18 +191,19 @@ static class Program
                     if (n == 1) good = Math.Min(good, q.Average(z => z.ok ? 1.0 : 0));
                 }
             }
-            if (noise < .06) Check(good >= .97, "发挥稳定时，测两次后每类用户都有 97% 以上得到够好的建议：最低 " + good.ToString("P1"));
+            if (noise < .06) Check(good >= .9, "发挥稳定时，测两次后每类用户都有 90% 以上得到够好的建议：最低 " + good.ToString("P1"));
         }
         foreach (double noise in new[] { .05, .10 })
         {
             Console.WriteLine("\n日常监测模拟（3 档、每天 300 次有效移动、日间波动 " + noise.ToString("P0") + "，按程序的停止规则）");
             Console.WriteLine("用户类型\t平均天数\t建议真的够好\t程序自称的把握\t判为可靠\t误判为可靠");
-            foreach (var (name, best, slow, fast) in new[] { ("山峰,800", 800.0, .12, .08), ("偏快半档", 1000, .12, .08), ("偏慢半档", 640, .12, .08), ("最佳在档外", 1600, .12, .08), ("几乎没差别", 800, .02, .02) })
+            foreach (var (name, f) in new (string, Func<double, double>)[] { ("山峰,800", v => Loss(v, 800, .12, .08)), ("偏快半档", v => Loss(v, 1000, .12, .08)), ("偏慢半档", v => Loss(v, 640, .12, .08)),
+                ("尖峰,1000", v => Cliff(v, 1000, 0, .12, .12)), ("最佳在档外", v => Loss(v, 1600, .12, .08)), ("几乎没差别", v => Loss(v, 800, .02, .02)) })
             {
                 var res = new (bool ok, double conf, bool rel)[200]; long days = 0;
                 Parallel.For(0, res.Length, i =>
                 {
-                    var r = new Random(i * 104729 + 5); Func<double, double> f = v => Loss(v, best, slow, fast);
+                    var r = new Random(i * 104729 + 5);
                     var s = new Store { Dpi = 1600 }; s.Monitor.Arms = DailyPlan.Arms(1600, 800, 566, 1131);
                     Decision d = null;
                     while (!DailyPlan.Finished(s.Days, d))

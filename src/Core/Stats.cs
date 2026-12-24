@@ -56,10 +56,11 @@ namespace DpiFinder
     public static class Stats
     {
         public const double Tolerance = 0.05;   // 相差 5% 以内视为一样好
-        public const double Reliable = 0.9;
+        public const double Reliable = 0.95;
         const int Draws = 2000;
-        // 先验：曲线是平滑的。速度差一倍以内表现相近，整体起伏约 15%（文献中慢速档约慢 10%-14%）
-        const double PriorSd = 0.15, PriorOctaves = 1;
+        // 先验：曲线是平滑的，整体起伏约 15%（文献中慢速档约慢 10%-14%）。平滑范围与可靠门槛是一起选的：
+        // 在各类模拟用户（包括尖峰、陡坡）误判都不超过 5% 的组合里，可靠率最高
+        const double PriorSd = 0.15, PriorOctaves = 1.5;
 
         /// <summary>
         /// 贝叶斯线性模型 ln(用时) = 档位 + 干扰项 + 误差。从后验分布抽样，
@@ -115,26 +116,23 @@ namespace DpiFinder
             var good = new int[L]; int edge = 0;
             var rel = new double[L][];
             for (int i = 0; i < L; i++) rel[i] = new double[Draws];
+            var post = new double[L, L]; var chol = new double[L, L]; var draw = new double[L];
             for (int d = 0; d < Draws; d++)
             {
                 double chi = 0;
                 for (int i = 0; i < df; i++) { double g = Gauss(rnd); chi += g * g; }
                 double prec = chi / rss;       // 误差方差也不确定，一并抽样
-                var post = new double[L, L]; var rhs = new double[L];
-                for (int i = 0; i < L; i++)
-                    for (int j = 0; j < L; j++)
-                    {
-                        post[i, j] = prec * info[i, j] + priorInv[i, j];
-                        rhs[i] += prec * info[i, j] * (beta[j] - level0);
-                    }
-                var cov = Invert(post); var chol = Cholesky(cov, L);
-                var z = new double[L]; var draw = new double[L];
-                for (int i = 0; i < L; i++) z[i] = Gauss(rnd);
                 for (int i = 0; i < L; i++)
                 {
-                    for (int j = 0; j < L; j++) draw[i] += cov[i, j] * rhs[j];
-                    for (int j = 0; j <= i; j++) draw[i] += chol[i, j] * z[j];
+                    double q = 0;
+                    for (int j = 0; j < L; j++) { post[i, j] = prec * info[i, j] + priorInv[i, j]; q += prec * info[i, j] * (beta[j] - level0); }
+                    draw[i] = q;
                 }
+                // 后验精度矩阵 = C·Cᵀ。先解 C·u = 右端，再解 Cᵀ·x = u + 标准正态，x 就是一次后验抽样
+                Cholesky(post, chol, L);
+                for (int i = 0; i < L; i++) { for (int j = 0; j < i; j++) draw[i] -= chol[i, j] * draw[j]; draw[i] /= chol[i, i]; }
+                for (int i = 0; i < L; i++) draw[i] += Gauss(rnd);
+                for (int i = L - 1; i >= 0; i--) { for (int j = i + 1; j < L; j++) draw[i] -= chol[j, i] * draw[j]; draw[i] /= chol[i, i]; }
                 double mean = draw.Average();
                 for (int i = 0; i < L; i++) rel[i][d] = draw[i] - mean;
                 var fit = Unimodal(draw, weight);
@@ -238,9 +236,8 @@ namespace DpiFinder
             return o;
         }
 
-        static double[,] Cholesky(double[,] a, int n)
+        static void Cholesky(double[,] a, double[,] l, int n)
         {
-            var l = new double[n, n];
             for (int i = 0; i < n; i++)
                 for (int j = 0; j <= i; j++)
                 {
@@ -248,7 +245,6 @@ namespace DpiFinder
                     for (int k = 0; k < j; k++) s -= l[i, k] * l[j, k];
                     l[i, j] = i == j ? Math.Sqrt(Math.Max(s, 1e-12)) : s / l[j, j];
                 }
-            return l;
         }
 
         public static double Gauss(Random r)

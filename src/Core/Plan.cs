@@ -159,13 +159,14 @@ namespace DpiFinder
             }).ToList());
         }
 
-        /// <summary>每档至少两天，并且连续三天算出来都可靠，或到了天数上限。每天都查一次，只看一天容易碰巧过线。</summary>
+        /// <summary>每档至少两天，并且连续两天算出来都可靠，或到了天数上限。每天都查一次，只看一天容易碰巧过线。</summary>
         public static bool Finished(IList<DayRecord> days, Decision d)
         {
             var valid = days.Where(x => x.Valid).ToList();
             if (valid.Count >= MaxDays) return true;
             if (d == null || !d.Reliable || valid.Count < 6 || valid.GroupBy(x => x.Level).Any(g => g.Count() < 2)) return false;
-            return new[] { 1, 2 }.All(back => { var p = Analyse(valid.Take(valid.Count - back).ToList()); return p != null && p.Reliable; });
+            var before = Analyse(valid.Take(valid.Count - 1).ToList());
+            return before != null && before.Reliable;
         }
 
         /// <summary>取下一天的档位。每个区组包含所有档各一次、顺序随机；明显较差的档不再安排。</summary>

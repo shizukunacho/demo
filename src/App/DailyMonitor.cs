@@ -137,7 +137,7 @@ namespace DpiFinder
             if (!DailyPlan.Finished(store.Days, d)) return false;
             store.Monitor.Announced = true;
             Stop();
-            Say(d != null && d.Reliable ? "日常监测已有可靠结论，指针速度已恢复原样。打开程序查看方案。" : "监测已满 " + DailyPlan.MaxDays + " 天，几档差别不大。打开程序查看方案。");
+            Say(d != null && d.Reliable ? "日常监测已有可靠结论，指针速度已恢复原样。打开程序查看方案。" : "监测已满 " + DailyPlan.MaxDays + " 天，没有哪一档明显更好。打开程序查看方案。");
             return true;
         }
 
