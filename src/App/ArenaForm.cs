@@ -271,15 +271,15 @@ namespace DpiFinder
         }
 
         /// <summary>
-        /// 系统只在没有其他消息时才重绘。高回报率鼠标（如 8000 Hz）的消息接连不断，画面会一直停住，
-        /// 所以隔够时间就主动画一帧，绘制最多占一半时间，不耽误处理鼠标。
+        /// 系统只在没有其他消息时才重绘。平时这样最顺畅；但电脑较忙、鼠标回报率又很高（如 8000 Hz）时，
+        /// 消息处理不完，画面会一直停住。所以停了 30 毫秒以上就强制画一帧，占用的时间不超过八分之一。
         /// </summary>
         void KeepPainting()
         {
 #if DEBUG
             if (LeavePainting) return;
 #endif
-            if (RawMouse.Now - paintedAt >= Math.Max(4, 2 * paintCost)) Update();
+            if (RawMouse.Now - paintedAt >= Math.Max(30, 8 * paintCost)) Update();
         }
 
 #if DEBUG
