@@ -181,31 +181,34 @@ static class Program
             }
             if (noise < .06) Check(good >= .97, "发挥稳定时，测两次后每类用户都有 97% 以上得到够好的建议：最低 " + good.ToString("P1"));
         }
-        Console.WriteLine("\n日常监测模拟（3 档、每天 300 次有效移动、日间波动 5%，按程序的停止规则）");
-        Console.WriteLine("用户类型\t平均天数\t建议真的够好\t程序自称的把握\t判为可靠\t误判为可靠");
-        foreach (var (name, best, slow, fast) in new[] { ("山峰,800", 800.0, .3, .3), ("最好在慢侧", 560, .3, .3), ("几乎没差别", 800, .02, .02) })
+        foreach (double noise in new[] { .05, .10 })
         {
-            var res = new (bool ok, double conf, bool rel)[200]; long days = 0;
-            Parallel.For(0, res.Length, i =>
+            Console.WriteLine("\n日常监测模拟（3 档、每天 300 次有效移动、日间波动 " + noise.ToString("P0") + "，按程序的停止规则）");
+            Console.WriteLine("用户类型\t平均天数\t建议真的够好\t程序自称的把握\t判为可靠\t误判为可靠");
+            foreach (var (name, best, slow, fast) in new[] { ("山峰,800", 800.0, .12, .08), ("偏快半档", 1000, .12, .08), ("偏慢半档", 640, .12, .08), ("最佳在档外", 1600, .12, .08), ("几乎没差别", 800, .02, .02) })
             {
-                var r = new Random(i * 104729 + 5); Func<double, double> f = v => Loss(v, best, slow, fast);
-                var s = new Store { Dpi = 1600 }; s.Monitor.Arms = DailyPlan.Arms(1600, 800, 566, 1131);
-                Decision d = null;
-                while (!DailyPlan.Finished(s.Days, d))
+                var res = new (bool ok, double conf, bool rel)[200]; long days = 0;
+                Parallel.For(0, res.Length, i =>
                 {
-                    int arm = DailyPlan.Next(s, r); double lv = 1600 * Units.Multiplier(arm), day = .05 * Stats.Gauss(r), farther = .3 * Stats.Gauss(r);
-                    var rec = new DayRecord { Date = "" + s.Days.Count, Speed = arm, Level = lv };
-                    for (int k = 0; k < 360; k++)
+                    var r = new Random(i * 104729 + 5); Func<double, double> f = v => Loss(v, best, slow, fast);
+                    var s = new Store { Dpi = 1600 }; s.Monitor.Arms = DailyPlan.Arms(1600, 800, 566, 1131);
+                    Decision d = null;
+                    while (!DailyPlan.Finished(s.Days, d))
                     {
-                        double ld = Math.Log(300) + farther + .7 * Stats.Gauss(r);
-                        rec.Add(Math.Exp(ld), Math.Exp(5 + .25 * ld + f(lv) + day - .003 * s.Days.Count + .35 * Stats.Gauss(r)), new MoveStats());
+                        int arm = DailyPlan.Next(s, r); double lv = 1600 * Units.Multiplier(arm), day = noise * Stats.Gauss(r), farther = .3 * Stats.Gauss(r);
+                        var rec = new DayRecord { Date = "" + s.Days.Count, Speed = arm, Level = lv };
+                        for (int k = 0; k < 360; k++)
+                        {
+                            double ld = Math.Log(300) + farther + .7 * Stats.Gauss(r);
+                            rec.Add(Math.Exp(ld), Math.Exp(5 + .25 * ld + f(lv) + day - .003 * s.Days.Count + .35 * Stats.Gauss(r)), new MoveStats());
+                        }
+                        s.Days.Add(rec); d = DailyPlan.Analyse(s.Days);
                     }
-                    s.Days.Add(rec); d = DailyPlan.Analyse(s.Days);
-                }
-                System.Threading.Interlocked.Add(ref days, s.Days.Count);
-                res[i] = (f(d.Best) - s.Monitor.Arms.Min(a => f(1600 * Units.Multiplier(a))) <= Math.Log(1.05), d.Confidence, d.Reliable);
-            });
-            Report(name, days / (double)res.Length, res, ref worst);
+                    System.Threading.Interlocked.Add(ref days, s.Days.Count);
+                    res[i] = (f(d.Best) <= Math.Log(1.05), d.Confidence, d.Reliable);
+                });
+                Report(name, days / (double)res.Length, res, ref worst);
+            }
         }
         Check(worst <= .05, "每类用户中，把不够好的建议误判为可靠的都不超过 5%：最高 " + worst.ToString("P1"));
     }

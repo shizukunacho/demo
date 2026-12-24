@@ -139,7 +139,7 @@ function result(t) {
 const days = [1, 0, 2, 0, 2, 1, 2, 1, 0];
 function daily(t) {
   fill(C.field);
-  line(t, 33.1, 37, "想更有把握，就让它陪你用几天。", 130, 220, zh(80), C.ink);
+  line(t, 33.1, 37, "想更有把握，就让它陪你用一两周。", 130, 220, zh(80), C.ink);
   line(t, 33.6, 37, "每天随机换一档速度，用你的真实操作来验证。", 130, 310, zh(42, 400), C.dim);
   days.forEach((d, i) => {
     const u = back(p(t, 33.9 + i * .14, 34.35 + i * .14)), h = [190, 270, 350][d], x = 130 + i * 187;

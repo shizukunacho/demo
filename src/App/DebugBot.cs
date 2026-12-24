@@ -65,7 +65,12 @@ namespace DpiFinder
             var t = new Timer { Interval = 10 };
             t.Tick += delegate
             {
-                if (arena.IsDisposed || arena.State == ArenaForm.Phase.Done) { t.Stop(); return; }
+                if (arena.IsDisposed || arena.State == ArenaForm.Phase.Done)
+                {
+                    t.Stop(); var p = arena.PaintMs.OrderBy(v => v).ToArray();
+                    System.IO.File.WriteAllText("paint.txt", string.Format("{0} frames, median {1:0.0} ms, 95% {2:0.0} ms", p.Length, p[p.Length / 2], p[p.Length * 95 / 100]));
+                    return;
+                }
                 if (arena.State == ArenaForm.Phase.Ready) { if (++wait > 3) { wait = 0; Click(); } return; }
                 if (arena.State == ArenaForm.Phase.Rate) { SendKeys.Send(arena.Gain * main.Store.Dpi > 1500 ? "3" : "2"); return; }
                 if (arena.State != ArenaForm.Phase.Run) return;

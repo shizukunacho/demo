@@ -20,6 +20,7 @@ function Seed($json) { New-Item -ItemType Directory -Force (Split-Path $data) | 
 function Read-Data { for ($k = 0; $k -lt 5; $k++) { try { return Get-Content $data -Raw | ConvertFrom-Json } catch { Start-Sleep -Milliseconds 300 } } }
 function End($p) { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
 
+try { Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 3 } catch { "resolution unchanged: $_" }
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 "::notice::$([Environment]::OSVersion.VersionString), screen $($b.Width)x$($b.Height), pointer speed $([Spi]::Speed()), accel $([Spi]::Accel())"
 
@@ -32,11 +33,13 @@ Check ($c -eq '800 800 800 800') "raw counts, accel on then off (sent, got, sent
 # 2. 两种测试都能完整做完
 foreach ($m in 'desktop', 'fps') {
   Seed '{"Dpi":800,"Game":"CS2 / CS:GO","Sens":1.2}'
+  Remove-Item paint.txt -ErrorAction Ignore
   $p = Start-Process $debug "--bot $m" -PassThru; $n = 0; $key = if ($m -eq 'fps') { 'Fps' } else { 'Desktop' }
   Start-Sleep 5; Shot "$m-running"
   for ($t = 0; $t -lt 90 -and $n -lt 18; $t += 2) { Start-Sleep 2; $n = @((Read-Data).$key).Count }
   Start-Sleep 3; Shot "$m-result"
   Check ($n -eq 18 -and !$p.HasExited) "$m test saved $n of 18 blocks in about $t s"
+  "::notice::$m painting: $(if (Test-Path paint.txt) { Get-Content paint.txt } else { 'not measured' })"
   End $p
 }
 

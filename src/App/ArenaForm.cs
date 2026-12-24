@@ -253,9 +253,19 @@ namespace DpiFinder
         float Unit { get { return DeviceDpi / 96f; } }
         void InvalidateCursor() { float u = Unit; Invalidate(new Rectangle((int)(X - 3 * u), (int)(Y - 3 * u), (int)(24 * u), (int)(32 * u))); }
 
+#if DEBUG
+        internal readonly List<double> PaintMs = new List<double>();
+#endif
         protected override void OnPaint(PaintEventArgs e)
         {
+#if DEBUG
+            double t0 = RawMouse.Now; Paint_(e.Graphics); if (State == Phase.Run) PaintMs.Add(RawMouse.Now - t0);
+        }
+        void Paint_(Graphics g)
+        {
+#else
             var g = e.Graphics;
+#endif
             g.Clear(Ui.Field); Ui.Prepare(g);
             if (mode == TestMode.Fps && State != Phase.Paused) DrawWorld(g);
             else if (mode == TestMode.Desktop && State == Phase.Run) DrawTarget(g, TX, TY, TSize / 2);
