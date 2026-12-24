@@ -97,6 +97,9 @@ namespace DpiFinder
     sealed class RawMouse : NativeWindow, IDisposable
     {
         public event Action<MouseEventRaw> Input;
+#if DEBUG
+        internal static bool Single;      // 对照用：一条消息只读一个事件
+#endif
         /// <summary>一批事件处理完，适合在这时更新画面。</summary>
         public event Action Done;
         static readonly Stopwatch Clock = Stopwatch.StartNew();
@@ -145,6 +148,9 @@ namespace DpiFinder
                     // 高回报率鼠标每秒有几千个事件，逐条走消息循环开销太大，所以把已经排队的一次读完。
                     // 限时 4 毫秒，留时间给重绘和键盘
                     reading = true; double start = Now;
+#if DEBUG
+                    if (Single) start = double.NegativeInfinity;
+#endif
                     try { while (Now - start < 4 && ReadQueued()) { } }
                     finally { reading = false; }
                     var h = Done;

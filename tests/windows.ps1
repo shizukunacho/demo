@@ -93,13 +93,14 @@ foreach ($m in 'desktop', 'fps') {
 }
 
 # 8000 Hz 鼠标：每秒 8000 个事件时不丢计数、不积压、画面不卡
-foreach ($m in 'desktop', 'fps', 'fps slow control', 'fps slow') {
+foreach ($m in 'desktop', 'fps', 'fps single', 'fps slow control', 'fps slow single', 'fps slow') {
   Seed '{"Dpi":800,"Game":"CS2 / CS:GO","Sens":1.2}'; Remove-Item flood.txt -ErrorAction Ignore
   $p = Start-Process $debug "--bot flood $m" -PassThru
   for ($t = 0; $t -lt 40 -and !(Test-Path flood.txt); $t += 2) { Start-Sleep 2 }
   Start-Sleep 1; $c = if (Test-Path flood.txt) { Get-Content flood.txt } else { 'none' }; End $p
   $n = @([regex]::Matches($c, '\d+') | ForEach-Object { [int]$_.Value })
   # 对照：处理不过来、又完全交给系统重绘时会卡到什么程度
+  if ($m -like '*single') { Note "8000 Hz mouse, one event per message, ${m}: $c"; continue }
   if ($m -like '*control') { Note "8000 Hz mouse on a slow computer, painting left to Windows: $c"; continue }
   if ($m -like '*slow') { Check ($n.Count -eq 5 -and $n[4] -ge 20) "8000 Hz mouse on a slow computer: $c"; continue }
   Check ($n.Count -eq 5 -and $n[0] -gt 16000 -and $n[1] -eq $n[0] -and $n[2] -lt 20 -and $n[4] -ge 50) "8000 Hz mouse for 4 s, $m test: $c"

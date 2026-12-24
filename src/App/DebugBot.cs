@@ -178,7 +178,7 @@ namespace DpiFinder
         /// <summary>模拟 8000 Hz 回报率的鼠标：测试进行中连发 4 秒，核对计数有没有丢、处理有没有积压、画面有没有卡住。</summary>
         static void Flood(MainForm main, TestMode mode)
         {
-            var args = Environment.GetCommandLineArgs(); ArenaForm.LeavePainting = args.Contains("control"); bool slow = args.Contains("slow");
+            var args = Environment.GetCommandLineArgs(); ArenaForm.LeavePainting = args.Contains("control"); bool slow = args.Contains("slow"); RawMouse.Single = args.Contains("single");
             var a = main.RunTest(mode); int sent = 0, got = 0, frames = 0, painted = 0, step = 0; double end = 0, first = 0, last = 0; var at = new double[40000]; var lag = new List<double>();
             var t = new Timer { Interval = 1200 };
             t.Tick += delegate

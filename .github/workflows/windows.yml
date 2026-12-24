@@ -2,7 +2,7 @@
 name: windows
 on:
   push:
-    paths: ["src/**", "tests/**", ".github/workflows/windows.yml"]
+    paths: ["src/**", "tests/**", "dist/**", ".github/workflows/windows.yml"]
 permissions:
   contents: read
 jobs:
@@ -17,6 +17,22 @@ jobs:
           $code = $LASTEXITCODE
           Write-Output "::notice::tests exit $code, $((Select-String 通过 out.txt).Count) passed, $((Select-String '^失败' out.txt).Count) failed"
           exit $code
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.1xx
+      - name: 用源码重新编译，与可下载的 exe 逐字节比较
+        run: |
+          '{"sdk":{"version":"8.0.100","rollForward":"latestPatch"}}' | Set-Content global.json
+          dotnet build src -c Release
+          $a = (Get-FileHash dist/DpiFinder.exe).Hash; $b = (Get-FileHash src/bin/Release/net48/DpiFinder.exe).Hash
+          $same = $a -eq $b
+          "::$(if ($same) { 'notice' } else { 'error' })::sdk $(dotnet --version), download $a, rebuilt $b, identical: $same"
+          exit [int](!$same)
   app:
     runs-on: windows-latest
     timeout-minutes: 10
