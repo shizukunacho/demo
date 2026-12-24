@@ -124,6 +124,8 @@ namespace DpiFinder
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            // 默认上限很小，超过时每帧都会重新申请整张画布（4K 时约 33 MB）。放宽到整个窗口，画布就能重复使用
+            BufferedGraphicsManager.Current.MaximumBuffer = Size + new Size(1, 1);
             Activate();
             if (mode == TestMode.Desktop) { X = ClientSize.Width / 2.0; Y = ClientSize.Height / 2.0; }
             Cursor.Hide();
@@ -137,6 +139,7 @@ namespace DpiFinder
             Cursor.Clip = Rectangle.Empty;
             Cursor.Show();
             if (devices.Count > 0) MouseId = mouse.DeviceId(devices.OrderByDescending(d => d.Value).First().Key);
+            BufferedGraphicsManager.Current.MaximumBuffer = new Size(225, 96);      // 恢复默认，同时释放画布
             base.OnFormClosed(e);
         }
 
@@ -255,19 +258,57 @@ namespace DpiFinder
 
 #if DEBUG
         internal readonly List<double> PaintMs = new List<double>();
+        Size? pretend;      // 计时用：假装窗口有这么大
+        internal new Size ClientSize { get { return pretend ?? base.ClientSize; } }
+
+        /// <summary>计整个绘制消息的耗时，包括申请画布和拷贝到屏幕。</summary>
+        protected override void WndProc(ref Message m)
+        {
+            double t0 = RawMouse.Now; bool run = m.Msg == 0x0F && State == Phase.Run;
+            base.WndProc(ref m);
+            if (run) PaintMs.Add(RawMouse.Now - t0);
+        }
+
+        /// <summary>在内存里画指定大小的画面，返回每帧的中位耗时：申请画布、绘制、拷贝。</summary>
+        internal double[] Bench(Size size, bool keep)
+        {
+            var old = BufferedGraphicsManager.Current.MaximumBuffer; pretend = size;
+            BufferedGraphicsManager.Current.MaximumBuffer = keep ? size + new Size(1, 1) : new Size(225, 96);
+            var ms = new[] { new List<double>(), new List<double>(), new List<double>() };
+            using (var screen = CreateGraphics())
+            {
+                IntPtr sdc = screen.GetHdc(), dc = Native.CreateCompatibleDC(sdc), bmp = Native.CreateCompatibleBitmap(sdc, size.Width, size.Height), was = Native.SelectObject(dc, bmp);
+                for (int i = 0; i < 60; i++)
+                {
+                    double a = RawMouse.Now;
+                    using (var b = BufferedGraphicsManager.Current.Allocate(dc, new Rectangle(Point.Empty, size)))
+                    {
+                        double c = RawMouse.Now; Paint_(b.Graphics); b.Graphics.Flush(System.Drawing.Drawing2D.FlushIntention.Sync);
+                        double d = RawMouse.Now; b.Render(); double e = RawMouse.Now;
+                        ms[0].Add(c - a); ms[1].Add(d - c); ms[2].Add(e - d);
+                    }
+                    X += mode == TestMode.Fps ? 1 : 0;
+                }
+                Native.SelectObject(dc, was); Native.DeleteObject(bmp); Native.DeleteDC(dc); screen.ReleaseHdc(sdc);
+            }
+            pretend = null; BufferedGraphicsManager.Current.MaximumBuffer = old;
+            return ms.Select(l => l.OrderBy(v => v).ElementAt(l.Count / 2)).ToArray();
+        }
 #endif
         protected override void OnPaint(PaintEventArgs e)
         {
 #if DEBUG
-            double t0 = RawMouse.Now; Paint_(e.Graphics); if (State == Phase.Run) PaintMs.Add(RawMouse.Now - t0);
+            Paint_(e.Graphics);
         }
         void Paint_(Graphics g)
         {
 #else
             var g = e.Graphics;
 #endif
-            g.Clear(Ui.Field); Ui.Prepare(g);
-            if (mode == TestMode.Fps && State != Phase.Paused) DrawWorld(g);
+            bool world = mode == TestMode.Fps && State != Phase.Paused;
+            if (world) DrawGround(g); else g.Clear(Ui.Field);
+            Ui.Prepare(g);
+            if (world) DrawWorld(g);
             else if (mode == TestMode.Desktop && State == Phase.Run) DrawTarget(g, TX, TY, TSize / 2);
 
             DrawProgress(g);
@@ -346,16 +387,24 @@ namespace DpiFinder
             return z > 0.15;
         }
 
+        /// <summary>天空和地面。镜头没有侧倾，地平线总是水平的，所以用两个矩形拼成，每个像素只写一次。</summary>
+        void DrawGround(Graphics g)
+        {
+            int w = ClientSize.Width, h = ClientSize.Height; var ground = Color.FromArgb(0xE1, 0xE9, 0xE5);
+            double y = Math.Max(0, Math.Min(h, h / 2.0 + Focal * Math.Tan(Y * Math.PI / 180))); int row = (int)y;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.None; g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+            using (var b = new SolidBrush(Ui.Field)) g.FillRectangle(b, 0, 0, w, row);
+            using (var b = new SolidBrush(ground)) g.FillRectangle(b, 0, row, w, h - row);
+            // 交界那一行按比例混色，慢速转动时不会一格一格地跳
+            double f = y - row; Func<int, int, int> mix = (sky, land) => (int)Math.Round(sky * f + land * (1 - f));
+            using (var b = new SolidBrush(Color.FromArgb(mix(Ui.Field.R, ground.R), mix(Ui.Field.G, ground.G), mix(Ui.Field.B, ground.B)))) g.FillRectangle(b, 0, row, w, 1);
+            g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Default; g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
+        }
+
+        /// <summary>经纬网格提供转动参照。</summary>
         void DrawWorld(Graphics g)
         {
-            // 地面和网格提供转动参照
-            var horizon = new List<PointF>(); PointF hp; double hz;
-            for (int i = 0; i <= 24; i++) if (Project(X - 72 + 6 * i, 0, out hp, out hz)) horizon.Add(hp);
-            if (horizon.Count > 1)
-            {
-                horizon.Add(new PointF(ClientSize.Width * 3f, ClientSize.Height * 3f)); horizon.Add(new PointF(-ClientSize.Width * 2f, ClientSize.Height * 3f));
-                using (var b = new SolidBrush(Color.FromArgb(0xE1, 0xE9, 0xE5))) g.FillPolygon(b, horizon.ToArray());
-            }
             using (var pen = new Pen(Color.FromArgb(0xCB, 0xD7, 0xD1), 1))
             {
                 double start = Math.Floor((X - 75) / 15) * 15;

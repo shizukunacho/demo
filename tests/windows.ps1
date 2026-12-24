@@ -5,6 +5,8 @@ Add-Type 'using System.Runtime.InteropServices; public static class Spi {
   [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint u, ref int v, uint f);
   [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")] static extern bool Arr(uint a, uint u, int[] v, uint f);
   public static int Speed() { int v = 0; SystemParametersInfo(0x70, 0, ref v, 0); return v; }
+  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")] static extern bool Put(uint a, uint u, System.IntPtr v, uint f);
+  public static void SetSpeed(int v) { Put(0x71, 0, (System.IntPtr)v, 0); }
   public static void SetAccel(int a, int b, int c) { Arr(4, 0, new[] { a, b, c }, 0); }
   public static string Accel() { var v = new int[3]; Arr(3, 0, v, 0); return string.Join(",", v); } }'
 $debug = Resolve-Path src/bin/Debug/net48/DpiFinder.exe
@@ -33,6 +35,12 @@ $p = Start-Process $debug '--bot counts' -PassThru; Start-Sleep 12; End $p
 $c = if (Test-Path counts.txt) { ([regex]::Matches((Get-Content counts.txt -Raw -Encoding UTF8), '\d+') | ForEach-Object Value) -join ' ' } else { 'none' }
 Check ($c -eq '800 800 800 800') "raw counts, accel on then off (sent, got, sent, got): $c"
 
+# 1b. 在游戏里测一圈：两圈各 12000 个计数，800 DPI 时应为 38.10 厘米
+Seed '{"Dpi":800,"Game":"其他游戏","Sens":1.5}'
+$p = Start-Process $debug '--bot turn' -PassThru; Start-Sleep 14; Shot 'turn'; End $p
+$c = if (Test-Path turn.txt) { Get-Content turn.txt } else { 'none' }
+Check ($c -eq '38.10') "one full turn measured as $c cm (expected 38.10)"
+
 # 2. 两种测试都能完整做完
 foreach ($m in 'desktop', 'fps') {
   Seed '{"Dpi":800,"Game":"CS2 / CS:GO","Sens":1.2}'
@@ -46,21 +54,19 @@ foreach ($m in 'desktop', 'fps') {
   End $p
 }
 
-# 高分辨率下的绘制耗时（虚拟机支持的话）
-Resize 3840 2160; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-Seed '{"Dpi":800,"Game":"CS2 / CS:GO","Sens":1.2}'; Remove-Item paint.txt -ErrorAction Ignore
-$p = Start-Process $debug '--bot fps' -PassThru
-for ($t = 0; $t -lt 90 -and !(Test-Path paint.txt); $t += 2) { Start-Sleep 2 }
-Note "fps painting at $($b.Width)x$($b.Height): $(if (Test-Path paint.txt) { Get-Content paint.txt } else { 'not finished in time' })"
-End $p; Resize 1920 1080
+# 不同画面大小的绘制耗时。虚拟机的屏幕调不到 4K，所以在内存里画
+$p = Start-Process $debug '--bot bench' -PassThru
+for ($t = 0; $t -lt 60 -and !(Test-Path bench.txt); $t += 2) { Start-Sleep 2 }
+Note "paint time per frame:`n$(if (Test-Path bench.txt) { Get-Content bench.txt -Raw } else { 'not finished in time' })"
+End $p
 
 # 3. 日常监测：换速度、记录移动、崩溃后恢复
-[Spi]::SetAccel(6, 10, 1)      # 先打开加速，才能验证它会被关掉再恢复
+[Spi]::SetAccel(6, 10, 1); [Spi]::SetSpeed(9)      # 先打开加速，并设成监测不会用到的速度，才能验证两者都会被改掉再恢复
 $before = [Spi]::Speed(); $accel = [Spi]::Accel()
 Seed '{"Dpi":800}'
 $p = Start-Process $debug '--bot daily' -PassThru; Start-Sleep 5
 $d = Read-Data; $during = [Spi]::Speed()
-Check ($d.Days[0].Speed -eq $during -and [Spi]::Accel() -eq '0,0,0') "monitoring applied speed $during (planned $($d.Days[0].Speed)), accel $([Spi]::Accel())"
+Check ($before -eq 9 -and $during -ne 9 -and $d.Days[0].Speed -eq $during -and [Spi]::Accel() -eq '0,0,0') "monitoring applied speed $during (planned $($d.Days[0].Speed)), accel $([Spi]::Accel())"
 Check ($d.Original.Speed -eq $before) "original speed $before saved as $($d.Original.Speed)"
 Shot 'daily'; Start-Sleep 40; End $p
 $d = Read-Data; $o = $d.Original

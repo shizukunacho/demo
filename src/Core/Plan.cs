@@ -15,9 +15,9 @@ namespace DpiFinder
             new Game("不玩 FPS 游戏", 0),
             new Game("CS2 / CS:GO", 0.022), new Game("Valorant", 0.07),
             new Game("Apex Legends", 0.022), new Game("守望先锋 2", 0.0066),
-            new Game("其他（填写 cm/360）", 0),
+            new Game("其他游戏", 0),
         };
-        public static Game Find(string name) { return All.FirstOrDefault(g => g.Name == name) ?? All[0]; }
+        public static Game Find(string name) { return All.FirstOrDefault(g => g.Name == name) ?? (name.StartsWith("其他") ? All[All.Length - 1] : All[0]); }   // 旧版本里叫“其他（填写 cm/360）”
         public bool Plays { get { return this != All[0]; } }
         public bool Custom { get { return this == All[All.Length - 1]; } }
     }
@@ -44,6 +44,21 @@ namespace DpiFinder
             return Enumerable.Range(1, 20).OrderBy(i => Math.Abs(Math.Log(Mult[i] / multiplier))).First();
         }
         public static double RoundDpi(double v) { return Math.Max(50, Math.Round(v / 50) * 50); }
+    }
+
+    /// <summary>在游戏里实测转一圈：相邻两次点击之间的水平计数。</summary>
+    public static class Turns
+    {
+        /// <summary>转一圈至少要 3 厘米，更短的是平时的小动作。</summary>
+        public static double LeastCounts(double dpi) { return 3 / 2.54 * dpi; }
+
+        /// <summary>最近两圈方向相同、计数相差不到 3% 时返回平均值，否则返回 0。</summary>
+        public static double Counts(IList<long> turns, double least)
+        {
+            if (turns.Count < 2) return 0;
+            double a = turns[turns.Count - 2], b = turns[turns.Count - 1], big = Math.Max(Math.Abs(a), Math.Abs(b));
+            return a * b > 0 && Math.Min(Math.Abs(a), Math.Abs(b)) >= least && Math.Abs(a - b) <= 0.03 * big ? Math.Abs(a + b) / 2 : 0;
+        }
     }
 
     public static class Fps

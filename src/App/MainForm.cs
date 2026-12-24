@@ -22,7 +22,7 @@ namespace DpiFinder
         string kicker = "", advice = "", derived = ""; bool derivedWarn; Recommendation rec;
         readonly UiButton details, firstTest;
         // 测试与设置
-        readonly UiButton desktopButton, fpsButton, monitorButton, measure, clear;
+        readonly UiButton desktopButton, fpsButton, monitorButton, measure, turn, clear;
         readonly string[] status = { "", "", "" };
         readonly UiInput dpi = new UiInput("鼠标 DPI"), sens = new UiInput("游戏内灵敏度"), cm = new UiInput("转一圈的距离，厘米");
         readonly UiPicker game; readonly UiToggle autostart = new UiToggle("开机自动启动");
@@ -49,11 +49,12 @@ namespace DpiFinder
             fpsButton = new UiButton("开始", Look.Primary, () => BeginTest(TestMode.Fps));
             monitorButton = new UiButton("开始", Look.Primary, ToggleMonitor);
             measure = new UiButton("用尺子测", Look.Quiet, MeasureDpi);
+            turn = new UiButton("在游戏里测", Look.Quiet, MeasureTurn);
             clear = new UiButton("清除数据", Look.Quiet, ClearData);
             game = new UiPicker("游戏", Game.All, Game.Find(Store.Game));
             var hero = new HeroPanel(this);
             hero.Controls.Add(details); hero.Controls.Add(firstTest);
-            Controls.AddRange(new Control[] { hero, desktopButton, fpsButton, monitorButton, dpi, measure, game, sens, cm, autostart, clear });
+            Controls.AddRange(new Control[] { hero, desktopButton, fpsButton, monitorButton, dpi, measure, game, sens, cm, turn, autostart, clear });
 
             dpi.Box.Text = Store.Dpi.ToString("0");
             sens.Box.Text = Store.Sens > 0 ? Store.Sens.ToString("0.####") : ""; cm.Box.Text = Store.CustomCm > 0 ? Store.CustomCm.ToString("0.##") : "";
@@ -95,7 +96,7 @@ namespace DpiFinder
             Put(dpi, x, y + 22, w - 104, 42); Put(measure, x + w - 96, y + 22, 96, 42);
             Put(game, x, y + 100, w, 42);
             bool custom = Game.Find(Store.Game).Custom;
-            Put(sens, x, y + 178, custom ? (w - 10) / 2 : w, 42); Put(cm, x + (w + 10) / 2, y + 178, (w - 10) / 2, 42);
+            Put(sens, x, y + 178, custom ? 78 : w, 42); Put(cm, x + 86, y + 178, 82, 42); Put(turn, x + 176, y + 178, w - 176, 42);
             Put(autostart, x, H - 60, 160, 36); Put(clear, x + w - 96, H - 60, 96, 36);
         }
 
@@ -117,7 +118,7 @@ namespace DpiFinder
             var lf = Ui.Text(13 * s); float x = Side * s, top = HeroH + 30; var gm = Game.Find(Store.Game);
             Ui.Draw(g, "鼠标 DPI", lf, Ui.Dim, x, (top - 1) * s);
             Ui.Draw(g, "游戏", lf, Ui.Dim, x, (top + 77) * s);
-            if (gm.Plays) Ui.Draw(g, "游戏内灵敏度", lf, Ui.Dim, x, (top + 155) * s);
+            if (gm.Plays) Ui.Draw(g, gm.Custom ? "灵敏度" : "游戏内灵敏度", lf, Ui.Dim, x, (top + 155) * s);
             if (gm.Custom) Ui.Draw(g, "转一圈（cm）", lf, Ui.Dim, cm.Left, (top + 155) * s);
             Ui.Draw(g, derived, lf, derivedWarn ? Ui.Warn : Ui.Dim, x, (top + (gm.Plays ? 230 : 155)) * s, (W - Pad - Side) * s);
         }
@@ -188,6 +189,11 @@ namespace DpiFinder
         void MeasureDpi()
         {
             using (var f = new RulerForm(Mouse)) if (f.ShowDialog(this) == DialogResult.OK) dpi.Box.Text = f.Dpi.ToString("0");
+        }
+
+        void MeasureTurn()
+        {
+            using (var f = new TurnForm(Mouse, Store.Dpi)) if (f.ShowDialog(this) == DialogResult.OK) cm.Box.Text = f.Cm.ToString("0.0");
         }
 
         static bool AutoStart
@@ -266,10 +272,12 @@ namespace DpiFinder
         internal void RefreshView()
         {
             var g = Game.Find(Store.Game);
-            sens.Visible = g.Plays; cm.Visible = g.Custom;
+            sens.Visible = g.Plays; cm.Visible = turn.Visible = g.Custom;
             double edpi = Store.Dpi * Store.Sens;
             derivedWarn = UserAccel;
             derived = UserAccel ? "请在 Windows 里关闭“提高指针精确度”"
+                : g.Custom && (Store.Sens <= 0 || Store.CustomCm <= 0) ? "填好这两项，才能算出游戏灵敏度"
+                : g.Custom ? string.Format("eDPI {0:0.#}", edpi)
                 : g.Yaw > 0 && Store.Sens > 0 ? string.Format("eDPI {0:0.#}，转一圈 {1:0.0} cm", edpi, Units.Cm360(edpi, g.Yaw))
                 : string.Format("Windows 指针速度 {0} / 20，相当于 {1:0} DPI", Store.Original != null ? Store.Original.Speed : Native.PointerSpeed, CurrentLevel);
 

@@ -30,7 +30,7 @@ namespace DpiFinder
             main.Shown += delegate
             {
                 var t = new Timer { Interval = 800 };   // 等主窗口焦点稳定，和真人点按钮的时机一致
-                t.Tick += delegate { t.Stop(); if (what == "script") Script(main, args[i + 2]); else if (what == "details") main.ShowDetails(); else if (what == "daily") Daily(main); else Test(main, what == "fps" ? TestMode.Fps : TestMode.Desktop); };
+                t.Tick += delegate { t.Stop(); if (what == "script") Script(main, args[i + 2]); else if (what == "details") main.ShowDetails(); else if (what == "daily") Daily(main); else if (what == "turn") Turn(main); else if (what == "bench") Bench(main); else Test(main, what == "fps" ? TestMode.Fps : TestMode.Desktop); };
                 t.Start();
             };
         }
@@ -140,6 +140,41 @@ namespace DpiFinder
             t.Start();
         }
         static double Gauss(Random r) { return Stats.Gauss(r); }
+
+        /// <summary>不同画面大小下每帧的绘制耗时，对比每帧重新申请画布和重复使用画布。</summary>
+        static void Bench(MainForm main)
+        {
+            var log = new System.Text.StringBuilder(); var modes = new[] { TestMode.Desktop, TestMode.Fps }; int k = 0; ArenaForm a = null;
+            var t = new Timer { Interval = 2500 };
+            t.Tick += delegate
+            {
+                if (a == null) { a = main.RunTest(modes[k]); return; }
+                if (a.State == ArenaForm.Phase.Ready) { Click(); return; }
+                foreach (int w in new[] { 1920, 2560, 3840 })
+                    foreach (bool keep in new[] { false, true })
+                    {
+                        var r = a.Bench(new Size(w, w * 9 / 16), keep);
+                        log.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, "{0} {1}x{2} {3}: alloc {4:0.0} + draw {5:0.0} + copy {6:0.0} = {7:0.0} ms\n", modes[k], w, w * 9 / 16, keep ? "kept" : "new", r[0], r[1], r[2], r.Sum());
+                    }
+                a.Dispose(); a = null;
+                if (++k == 2) { t.Stop(); System.IO.File.WriteAllText("bench.txt", log.ToString()); }
+            };
+            t.Start();
+        }
+
+        /// <summary>模拟在游戏里转两圈，每圈 12000 个计数（800 DPI 时为 38.1 厘米）。</summary>
+        static void Turn(MainForm main)
+        {
+            var f = new TurnForm(main.Mouse, main.Store.Dpi) { AnyWindow = true, StartPosition = FormStartPosition.CenterScreen };
+            int n = 0; var t = new Timer { Interval = 15 };
+            t.Tick += delegate
+            {
+                if (n > 260) { t.Stop(); System.IO.File.WriteAllText("turn.txt", f.Cm.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)); return; }
+                if (n % 120 == 0 && n <= 240) Click();
+                if (n++ < 240) Send(100, 0, 1);
+            };
+            f.Shown += delegate { t.Start(); }; f.Show(main);
+        }
 
         static void Daily(MainForm main)
         {
