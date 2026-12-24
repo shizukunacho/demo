@@ -10,7 +10,7 @@ namespace DpiFinder
     sealed class TurnForm : Form
     {
         readonly RawMouse mouse; readonly double dpi;
-        readonly List<long> turns = new List<long>(); readonly UiButton ok, again;
+        readonly List<long> turns = new List<long>(); readonly UiButton ok, again, admin;
         long net; int clicks; bool left; string note = "";      // note：切回来还没测成时的原因
         public double Cm { get; private set; }
 #if DEBUG
@@ -22,24 +22,27 @@ namespace DpiFinder
             this.mouse = mouse; this.dpi = dpi;
             Text = "在游戏里测一圈"; BackColor = Ui.Paper; Icon = Ui.MakeIcon();
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; StartPosition = FormStartPosition.CenterParent; DoubleBuffered = true;
-            float s = DeviceDpi / 96f; ClientSize = new Size((int)(560 * s), (int)(352 * s));
+            float s = Ui.Scale(this); ClientSize = new Size((int)(560 * s), (int)(372 * s));
             ok = new UiButton("采用", Look.Primary, () => { DialogResult = DialogResult.OK; }) { Visible = false };
             again = new UiButton("重新测", Look.Quiet, Restart) { Visible = false };
-            ok.SetBounds((int)(408 * s), (int)(288 * s), (int)(120 * s), (int)(40 * s)); again.SetBounds((int)(278 * s), (int)(288 * s), (int)(120 * s), (int)(40 * s));
+            admin = new UiButton("以管理员身份重开", Look.Primary, () => { DialogResult = DialogResult.Retry; }) { Visible = false };
+            admin.SetBounds((int)(368 * s), (int)(304 * s), (int)(160 * s), (int)(40 * s)); Controls.Add(admin);
+            ok.SetBounds((int)(408 * s), (int)(304 * s), (int)(120 * s), (int)(40 * s)); again.SetBounds((int)(278 * s), (int)(304 * s), (int)(120 * s), (int)(40 * s));
             Controls.Add(ok); Controls.Add(again);
             mouse.Input += OnRaw;
         }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Ui.DeepCaption(this); }
         protected override void OnFormClosed(FormClosedEventArgs e) { mouse.Input -= OnRaw; base.OnFormClosed(e); }
-        void Restart() { turns.Clear(); net = 0; clicks = 0; Cm = 0; left = false; note = ""; ok.Visible = again.Visible = false; Invalidate(); }
+        void Restart() { turns.Clear(); net = 0; clicks = 0; Cm = 0; left = false; note = ""; ok.Visible = again.Visible = admin.Visible = false; Invalidate(); }
 
         protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); left = true; }
         protected override void OnActivated(EventArgs e)
         {
             base.OnActivated(e);
             if (!left || Cm > 0) return;
-            note = turns.Count == 0 ? "没有收到游戏里的点击。如果游戏以管理员身份运行，本程序也要用管理员身份打开才能测。"
+            admin.Visible = turns.Count == 0 && !Program.IsAdmin;
+            note = turns.Count == 0 ? admin.Visible ? "没有收到游戏里的点击。如果游戏以管理员身份运行，本程序也要这样打开才能测。" : "没有收到游戏里的点击。切到游戏后，对准一个小物体点左键。"
                 : turns.Count > 2 ? "还没有连续两圈一致。对准同一个物体再点，转慢一点，中途不要往回转。"
                 : "还没测完：一共要点三次左键，中间转两圈。";
             Invalidate();
@@ -66,7 +69,7 @@ namespace DpiFinder
             double counts = Turns.Counts(turns, least);
             if (counts > 0)
             {
-                clicks = 3; Cm = counts / dpi * 2.54; ok.Visible = again.Visible = true; ok.Select();
+                clicks = 3; admin.Visible = false; Cm = counts / dpi * 2.54; ok.Visible = again.Visible = true; ok.Select();
                 System.Media.SystemSounds.Asterisk.Play();
             }
             Invalidate();
@@ -74,7 +77,7 @@ namespace DpiFinder
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics; float s = DeviceDpi / 96f; Ui.Prepare(g);
+            var g = e.Graphics; float s = Ui.Scale(this); Ui.Prepare(g);
             Ui.Fill(g, new RectangleF(0, 0, ClientSize.Width, 136 * s), 0.1f, Ui.Deep);
             for (int i = 0; i < 3; i++)
             {
@@ -90,7 +93,7 @@ namespace DpiFinder
             Ui.Draw(g, Cm > 0 ? "转一圈 " + Cm.ToString("0.0") + " 厘米" : "切到游戏，连续转两圈", Ui.Text(20 * s, true), Ui.Ink, 32 * s, 160 * s);
             string[] lines = Cm > 0 ? new[] { "两圈的结果一致。采用后会填到“转一圈”里。", "请确认“游戏内灵敏度”填的是刚才测的那个值。" }
                 : new[] { "进训练场，不要开镜，准星对准一个小物体，点左键。", "只朝一个方向转满一圈，对准同一个物体再点左键。再转一圈，再点一次。", "两圈一致时会响一声提示音，然后切回这里。" };
-            if (note != "" && Cm == 0) Ui.Draw(g, note, Ui.Text(14 * s), Ui.Warn, 32 * s, 290 * s, 496 * s);
+            if (note != "" && Cm == 0) Ui.Draw(g, note, Ui.Text(14 * s), Ui.Warn, 32 * s, 296 * s, (admin.Visible ? 316 : 496) * s);
             for (int i = 0; i < lines.Length; i++) Ui.Draw(g, lines[i], Ui.Text(14 * s), Ui.Dim, 32 * s, (200 + 26 * i) * s);
         }
     }

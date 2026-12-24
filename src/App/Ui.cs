@@ -20,6 +20,10 @@ namespace DpiFinder
 
         static Color Hex(int v) { return Color.FromArgb(255, v >> 16 & 255, v >> 8 & 255, v & 255); }
 
+        /// <summary>屏幕放不下主窗口时的缩小倍率，平时为 1。</summary>
+        public static float Fit = 1;
+        public static float Scale(Control c) { return c.DeviceDpi / 96f * Fit; }
+
         static readonly Dictionary<string, Font> Fonts = new Dictionary<string, Font>();
         static readonly string NumberFace = Installed("Bahnschrift") ? "Bahnschrift" : "Segoe UI";
         static bool Installed(string n) { using (var f = new Font(n, 10)) return f.Name == n; }
@@ -109,7 +113,7 @@ namespace DpiFinder
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             TabStop = true; Cursor = Cursors.Hand;
         }
-        protected float S { get { return DeviceDpi / 96f; } }
+        protected float S { get { return Ui.Scale(this); } }
         protected override void OnMouseEnter(EventArgs e) { Hot = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { Hot = Down = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnMouseDown(MouseEventArgs e) { Down = true; Focus(); Invalidate(); base.OnMouseDown(e); }
@@ -166,10 +170,10 @@ namespace DpiFinder
         }
     }
 
-    /// <summary>圆角输入框，内部仍是系统文本框，保留输入法和无障碍支持。</summary>
+    /// <summary>圆角数字输入框，内部仍是系统文本框，保留无障碍支持。关掉输入法，免得打出全角数字。</summary>
     sealed class UiInput : Panel
     {
-        public readonly TextBox Box = new TextBox { BorderStyle = BorderStyle.None, BackColor = Ui.Field, ForeColor = Ui.Ink };
+        public readonly TextBox Box = new TextBox { BorderStyle = BorderStyle.None, ImeMode = ImeMode.Disable, BackColor = Ui.Field, ForeColor = Ui.Ink };
         public UiInput(string name)
         {
             DoubleBuffered = true; ResizeRedraw = true; Cursor = Cursors.IBeam; Box.AccessibleName = name;
@@ -178,13 +182,13 @@ namespace DpiFinder
         }
         protected override void OnLayout(LayoutEventArgs e)
         {
-            float s = DeviceDpi / 96f; Box.Font = Ui.Num(18 * s);
+            float s = Ui.Scale(this); Box.Font = Ui.Num(18 * s);
             Box.SetBounds((int)(12 * s), (Height - Box.PreferredHeight) / 2 + (int)s, Width - (int)(24 * s), Box.PreferredHeight);
             base.OnLayout(e);
         }
         protected override void OnPaint(PaintEventArgs e)
         {
-            float s = DeviceDpi / 96f; e.Graphics.Clear(Parent.BackColor); Ui.Prepare(e.Graphics);
+            float s = Ui.Scale(this); e.Graphics.Clear(Parent.BackColor); Ui.Prepare(e.Graphics);
             var r = new RectangleF(s, s, Width - 2.5f * s, Height - 2.5f * s);
             Ui.Fill(e.Graphics, r, 8 * s, Ui.Field);
             if (Box.Focused) Ui.Stroke(e.Graphics, r, 8 * s, Ui.Accent, 2 * s);
@@ -273,7 +277,7 @@ namespace DpiFinder
         }
         protected override void OnLoad(EventArgs e)
         {
-            float s = DeviceDpi / 96f, w = 480 * s, bodyH;
+            float s = Ui.Scale(this), w = 480 * s, bodyH;
             using (var g = CreateGraphics()) bodyH = Ui.Measure(g, body, Ui.Text(14 * s), w - 64 * s).Height;
             ClientSize = new Size((int)w, (int)(76 * s + bodyH + 84 * s));
             int bw = (int)(120 * s), bh = (int)(40 * s), y = ClientSize.Height - bh - (int)(24 * s), x = ClientSize.Width - (int)(32 * s) - bw;
@@ -284,7 +288,7 @@ namespace DpiFinder
         protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) DialogResult = DialogResult.Cancel; base.OnKeyDown(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
-            float s = DeviceDpi / 96f; Ui.Prepare(e.Graphics);
+            float s = Ui.Scale(this); Ui.Prepare(e.Graphics);
             Ui.Draw(e.Graphics, title, Ui.Text(19 * s, true), Ui.Ink, 32 * s, 28 * s);
             Ui.Draw(e.Graphics, body, Ui.Text(14 * s), Ui.Ink, 32 * s, 70 * s, ClientSize.Width - 64 * s);
         }

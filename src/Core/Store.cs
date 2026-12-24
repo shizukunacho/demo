@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Threading;
 
 namespace DpiFinder
 {
@@ -90,27 +91,56 @@ namespace DpiFinder
 
         string path;
 
+        /// <summary>最近一次保存失败的原因，成功时为 null。</summary>
+        public string Error { get; private set; }
+
         public static Store Load(string path)
         {
-            Store s = null;
-            if (File.Exists(path))
+            var s = Read(path);
+            if (s == null)
             {
-                try { using (var f = File.OpenRead(path)) s = (Store)new DataContractJsonSerializer(typeof(Store)).ReadObject(f); }
-                catch (SerializationException) { File.Copy(path, path + ".broken", true); }
+                if (File.Exists(path)) try { File.Copy(path, path + ".broken", true); } catch (Exception e) when (Disk(e)) { }
+                s = Read(path + ".bak") ?? new Store();
             }
-            s = s ?? new Store();
             foreach (var b in s.Fps) b.Level = Math.Round(b.Level, 4);   // 旧数据没有取整，对不上现在的档位
             s.path = path;
             return s;
         }
 
-        public void Save()
+        static bool Disk(Exception e) { return e is IOException || e is UnauthorizedAccessException; }
+
+        static Store Read(string path)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path));
-            // 先写临时文件再替换，断电也不会损坏已有数据
+            for (int k = 0; k < 5 && File.Exists(path); k++)
+                try
+                {
+                    using (var f = File.OpenRead(path)) return (Store)new DataContractJsonSerializer(typeof(Store)).ReadObject(f);
+                }
+                catch (SerializationException) { return null; }
+                catch (Exception e) when (Disk(e)) { Thread.Sleep(100); }           // 可能正被杀毒或备份软件占用
+            return null;
+        }
+
+        /// <summary>保存。文件被占用或磁盘已满时返回 false，不抛异常；数据仍在内存里，下次保存会再试。</summary>
+        public bool Save()
+        {
             string tmp = path + ".tmp";
-            using (var f = File.Create(tmp)) new DataContractJsonSerializer(typeof(Store)).WriteObject(f, this);
-            if (File.Exists(path)) File.Replace(tmp, path, null); else File.Move(tmp, path);
+            for (int k = 0; ; k++)
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    // 先完整写进临时文件并落盘，再替换，断电也不会损坏已有数据。上一份留作备份
+                    using (var f = File.Create(tmp)) { new DataContractJsonSerializer(typeof(Store)).WriteObject(f, this); f.Flush(true); }
+                    if (File.Exists(path)) File.Replace(tmp, path, path + ".bak", true); else File.Move(tmp, path);
+                    Error = null;
+                    return true;
+                }
+                catch (Exception e) when (Disk(e))
+                {
+                    Error = e.Message;
+                    if (k == 2) return false;
+                    Thread.Sleep(60);
+                }
         }
     }
 }

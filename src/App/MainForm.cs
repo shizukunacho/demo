@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -12,7 +13,7 @@ namespace DpiFinder
         const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
         internal readonly Store Store; internal readonly RawMouse Mouse; internal readonly DailyMonitor Monitor;
-        readonly NotifyIcon tray; readonly bool startHidden; bool exiting, toldTray;
+        readonly NotifyIcon tray; readonly bool startHidden; bool exiting, toldTray; ArenaForm arena;
         readonly Dictionary<TestMode, Dictionary<double, List<PointF[]>>> paths = new Dictionary<TestMode, Dictionary<double, List<PointF[]>>>();
         bool loading = true;
 
@@ -59,6 +60,7 @@ namespace DpiFinder
             dpi.Box.Text = Store.Dpi.ToString("0");
             sens.Box.Text = Store.Sens > 0 ? Store.Sens.ToString("0.####") : ""; cm.Box.Text = Store.CustomCm > 0 ? Store.CustomCm.ToString("0.##") : "";
             autostart.On = AutoStart;
+            if (autostart.On && !File.Exists(StartPath)) AutoStart = true;      // 程序换了文件夹，更新启动路径
             loading = false;
             foreach (var b in new[] { dpi, sens, cm }) b.Box.TextChanged += delegate { SaveInputs(); };
             game.Changed += SaveInputs;
@@ -67,17 +69,16 @@ namespace DpiFinder
             tray = new NotifyIcon { Icon = Icon, Text = "DPI Finder", Visible = true };
             var menu = new ContextMenuStrip();
             menu.Items.Add("打开", null, delegate { ShowMain(); });
-            menu.Items.Add("退出（恢复指针速度）", null, delegate { exiting = true; Close(); });
+            menu.Items.Add("退出（恢复指针速度）", null, delegate { Quit(); });
             tray.ContextMenuStrip = menu; tray.DoubleClick += delegate { ShowMain(); };
             Monitor.Notify += t => tray.ShowBalloonTip(6000, "DPI Finder", t, ToolTipIcon.Info);
             Monitor.Changed += RefreshView;
-            Monitor.Attach();
             Arrange(); RefreshView();
             Shown += delegate { ActiveControl = null; };
         }
 
         // ---- 布局与绘制 ----
-        float S { get { return DeviceDpi / 96f; } }
+        float S { get { return Ui.Scale(this); } }
         void Put(Control c, float x, float y, float w, float h) { float s = S; c.SetBounds((int)(x * s), (int)(y * s), (int)(w * s), (int)(h * s)); }
 
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Arrange(); Ui.DeepCaption(this); }
@@ -87,6 +88,9 @@ namespace DpiFinder
 
         void Arrange()
         {
+            // 小屏幕配大缩放（例如 1080p 用 150%）时整体缩小一点，否则底部会被任务栏挡住
+            var area = (IsHandleCreated ? Screen.FromHandle(Handle) : Screen.FromPoint(Cursor.Position)).WorkingArea; var frame = Size - ClientSize;
+            Ui.Fit = Math.Min(1, Math.Min((area.Width - frame.Width) / (W * DeviceDpi / 96f), (area.Height - frame.Height) / (H * DeviceDpi / 96f)));
             ClientSize = new Size((int)(W * S), (int)(H * S));
             Put(Controls[0], 0, 0, W, HeroH);
             Put(details, W - Pad - 104, 28, 104, 36); Put(firstTest, Pad, 150, 176, 44);
@@ -168,7 +172,7 @@ namespace DpiFinder
         }
 
         // ---- 设置 ----
-        static double Num(string s) { double v; return double.TryParse(s.Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) && v > 0 ? v : 0; }
+        static double Num(string s) { double v; return double.TryParse(s.Normalize(System.Text.NormalizationForm.FormKC).Trim().Replace(',', '.').Replace('。', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) && v > 0 ? v : 0; }
 
         void SaveInputs()
         {
@@ -191,11 +195,15 @@ namespace DpiFinder
             using (var f = new RulerForm(Mouse)) if (f.ShowDialog(this) == DialogResult.OK) dpi.Box.Text = f.Dpi.ToString("0");
         }
 
-        void MeasureTurn()
+        internal void MeasureTurn()
         {
-            using (var f = new TurnForm(Mouse, Store.Dpi)) if (f.ShowDialog(this) == DialogResult.OK) cm.Box.Text = f.Cm.ToString("0.0");
+            if (!Game.Find(Store.Game).Custom) return;
+            DialogResult r;
+            using (var f = new TurnForm(Mouse, Store.Dpi)) { r = f.ShowDialog(this); if (r == DialogResult.OK) cm.Box.Text = f.Cm.ToString("0.0"); }
+            if (r == DialogResult.Retry) Program.Elevate();
         }
 
+        static string StartPath { get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return ((k == null ? null : k.GetValue("DpiFinder") as string) ?? "").Replace(" --tray", "").Trim('"'); } }
         static bool AutoStart
         {
             get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("DpiFinder") != null; }
@@ -228,15 +236,17 @@ namespace DpiFinder
         {
             var data = mode == TestMode.Desktop ? Store.Desktop : Store.Fps;
             var levels = LevelsFor(mode);
-            Monitor.Suspended = true;
-            var arena = new ArenaForm(mode, Store.Dpi, levels, Mouse, round => { data.AddRange(round); Store.Save(); });
+            Monitor.Suspended = true; Enabled = false;      // 双屏时主窗口仍看得见，避免同时开两个测试
+            arena = new ArenaForm(mode, Store.Dpi, levels, Mouse, round => { data.AddRange(round); Store.Save(); });
             arena.FormClosed += delegate
             {
-                Monitor.Suspended = false;
+                Monitor.Suspended = false; Enabled = true;
                 if (!string.IsNullOrEmpty(arena.MouseId)) Store.MouseId = arena.MouseId;
                 if (arena.Paths.Count > 0) paths[mode] = arena.Paths;
                 bool done = arena.State == ArenaForm.Phase.Done;
-                arena.Dispose(); Store.Save(); RefreshView(); ShowMain();
+                arena.Dispose(); arena = null; if (exiting) return;
+                bool saved = Store.Save(); RefreshView(); ShowMain();
+                if (!saved) UiDialog.Tell(this, "成绩还没有存到磁盘", "请先不要关闭程序。检查磁盘空间，或让杀毒软件放行本程序，再随便改一下右侧的设置，程序会重新保存。\n\n" + Store.Error);
                 if (done) ShowDetails(mode == TestMode.Fps ? "FPS 瞄准" : "桌面点击");
             };
             arena.Show();
@@ -263,6 +273,7 @@ namespace DpiFinder
             string msg = "每天随机用一到三档指针速度，都在你的合适区间附近。当天再换档时，会等你离开电脑 20 分钟以上，不打断操作。\n\n"
                 + "只统计点击前的鼠标移动，每档只存一组汇总数字。不记录键盘、窗口和屏幕内容，不联网。\n\n"
                 + "遇到全屏游戏会自动暂停。停止或退出后，恢复你原来的设置。"
+                + (AutoStart ? "" : "\n\n电脑重启后，要再打开本程序才会继续。也可以勾选“开机自动启动”。")
                 + (UserAccel ? "\n\n期间会临时关闭“提高指针精确度”，否则各档无法比较。" : "")
                 + (arms.Max() > 10 ? "\n\n部分档位会让指针跳像素。先把鼠标调到 " + Units.RoundDpi(Store.Dpi * Units.Multiplier(arms.Max())) + " DPI 以上再开始，结果更准。" : "");
             if (UiDialog.Ask(this, "开始日常监测？", msg, "开始监测", "取消")) Monitor.Start(arms);
@@ -371,6 +382,7 @@ namespace DpiFinder
             base.SetVisibleCore(value);
         }
 
+        internal void Quit() { exiting = true; Close(); }
         internal void ShowMain() { Show(); WindowState = FormWindowState.Normal; Activate(); }
 
         protected override void WndProc(ref Message m)
@@ -388,6 +400,7 @@ namespace DpiFinder
                 if (!toldTray) { toldTray = true; tray.ShowBalloonTip(5000, Text, "监测继续在后台进行。要退出请右键托盘图标。", ToolTipIcon.Info); }
                 return;
             }
+            if (arena != null) { exiting = true; arena.Close(); }      // 测试中从托盘退出
             Monitor.Dispose(); tray.Visible = false; tray.Dispose(); Mouse.Dispose();
             base.OnFormClosing(e);
         }

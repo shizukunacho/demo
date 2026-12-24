@@ -21,7 +21,7 @@ namespace DpiFinder
             Text = "用尺子测 DPI"; BackColor = Ui.Paper; Icon = Ui.MakeIcon();
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
             KeyPreview = true; DoubleBuffered = true;
-            float s = DeviceDpi / 96f; ClientSize = new Size((int)(560 * s), (int)(300 * s));
+            float s = Ui.Scale(this); ClientSize = new Size((int)(560 * s), (int)(300 * s));
             Show_("");
             mouse.Input += OnRaw;
         }
@@ -37,7 +37,7 @@ namespace DpiFinder
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics; float s = DeviceDpi / 96f; Ui.Prepare(g);
+            var g = e.Graphics; float s = Ui.Scale(this); Ui.Prepare(g);
             Ui.Fill(g, new RectangleF(0, 0, ClientSize.Width, 160 * s), 0.1f, Ui.Deep);
             using (var p = new Pen(Ui.OnDeepDim, 1.4f * s))
                 for (int mm = 0; mm <= 100; mm += 2)

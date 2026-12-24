@@ -93,7 +93,7 @@ namespace DpiFinder
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e); Ui.DeepCaption(this);
-            float s = DeviceDpi / 96f; var area = Screen.FromControl(this).WorkingArea;
+            float s = Ui.Scale(this); var area = Screen.FromControl(this).WorkingArea;
             ClientSize = new Size((int)(940 * s), (int)Math.Min(860 * s, area.Height - 60 * s)); MinimumSize = new Size((int)(760 * s), (int)(480 * s));
             Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
         }
@@ -109,7 +109,7 @@ namespace DpiFinder
         protected override void OnLayout(LayoutEventArgs e)
         {
             base.OnLayout(e);
-            float s = DeviceDpi / 96f; int h = (int)(68 * s);
+            float s = Ui.Scale(this); int h = (int)(68 * s);
             head.SetBounds(0, 0, ClientSize.Width, h); scroll.SetBounds(0, h, ClientSize.Width, ClientSize.Height - h);
             for (int i = 0; i < tabs.Count; i++) tabs[i].SetBounds((int)((40 + i * 122) * s), (int)(16 * s), (int)(112 * s), (int)(36 * s));
             if (report != null) { int w = scroll.Width - SystemInformation.VerticalScrollBarWidth; report.Size = new Size(w, report.HeightFor(w)); }
@@ -135,7 +135,7 @@ namespace DpiFinder
         /// <summary>测量和绘制走同一段代码，保证高度一致。</summary>
         float Paint_(Graphics g, int width, bool paint)
         {
-            float s = DeviceDpi / 96f, x = 40 * s, w = width - 80 * s, y = 32 * s; var d = v.D;
+            float s = Ui.Scale(this), x = 40 * s, w = width - 80 * s, y = 32 * s; var d = v.D;
             y += Ui.Draw(g, d.Outside ? "你可能适合更" + (d.Faster ? "快" : "慢") + "的速度" : d.Lo == d.Hi && d.RangeHigh / d.RangeLow < 1.05 ? Rough(d.Best) + " 最适合你" : (v.IsDpi ? Rough(d.RangeLow) + " 到 " + Rough(d.RangeHigh) : Rough(d.RangeHigh) + " 到 " + Rough(d.RangeLow)) + " 都适合你", Ui.Text(28 * s, true), Ui.Ink, x, y) + 6 * s;
             y += Ui.Draw(g, d.Outside ? "测过的速度里，" + Rough(d.Best) + " 附近用时最短。"
                 : string.Format("建议从 {0} 开始，有 {1:0}% 的把握，用时与你的最好水平相差不到 5%。", Rough(d.Best), Math.Min(99, d.Confidence * 100)), Ui.Text(15 * s), Ui.Dim, x, y, w) + 16 * s;
@@ -236,7 +236,7 @@ namespace DpiFinder
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            var d = v.D; float s = DeviceDpi / 96f;
+            var d = v.D; float s = Ui.Scale(this);
             int near = e.Y < plot.Top || e.Y > plot.Bottom ? -1 : Enumerable.Range(0, d.Levels.Length).OrderBy(i => Math.Abs(PX(d.Levels[i]) - e.X)).First();
             if (near == hover) return;
             hover = near; Invalidate();

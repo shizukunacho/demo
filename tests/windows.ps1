@@ -92,6 +92,14 @@ foreach ($m in 'desktop', 'fps') {
   End $p
 }
 
+# 8000 Hz 鼠标：每秒 8000 个事件时不丢计数、不积压、画面不卡
+Seed '{"Dpi":800,"Game":"CS2 / CS:GO","Sens":1.2}'
+$p = Start-Process $debug '--bot flood' -PassThru
+for ($t = 0; $t -lt 40 -and !(Test-Path flood.txt); $t += 2) { Start-Sleep 2 }
+Start-Sleep 1; $c = if (Test-Path flood.txt) { Get-Content flood.txt } else { 'none' }; End $p
+$n = @([regex]::Matches($c, '\d+') | ForEach-Object { [int]$_.Value })
+Check ($n.Count -eq 4 -and $n[0] -gt 24000 -and $n[1] -eq $n[0] -and $n[2] -lt 100 -and $n[3] -ge 30) "8000 Hz mouse for 4 s during a test: $c"
+
 # 不同画面大小的绘制耗时。虚拟机的屏幕调不到 4K，所以在内存里画
 $p = Start-Process $debug '--bot bench' -PassThru
 for ($t = 0; $t -lt 60 -and !(Test-Path bench.txt); $t += 2) { Start-Sleep 2 }
@@ -117,6 +125,26 @@ $d.Monitor.Running = $false; $d.Original = @{ Speed = $before; Accel = @($accel 
 Seed ($d | ConvertTo-Json -Depth 9)
 $p = Start-Process $release '--tray' -PassThru; Start-Sleep 5
 Check ([Spi]::Speed() -eq $before -and [Spi]::Accel() -eq $accel) "release build restored speed $([Spi]::Speed()), accel $([Spi]::Accel())"
+End $p
+# 重启后速度已由系统恢复，用户又改成了 7：不能再用旧的记录覆盖
+[Spi]::SetSpeed(7); $d.Original.Speed = 3; Seed ($d | ConvertTo-Json -Depth 9)
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+Set-ItemProperty $run DpiFinder '"C:\gone\DpiFinder.exe" --tray'
+$p = Start-Process $release '--tray' -PassThru; Start-Sleep 5
+Check ([Spi]::Speed() -eq 7 -and $null -eq (Read-Data).Original) "speed chosen after a restart is kept: $([Spi]::Speed())"
+$r = (Get-ItemProperty $run).DpiFinder
+Check ($r -eq "`"$release`" --tray") "start with Windows follows the moved program: $r"
+End $p; Remove-ItemProperty $run DpiFinder; [Spi]::SetSpeed($before)
+
+# 3b. 监测中途出错：先恢复指针速度再提示。测试进行中从托盘退出：正常结束，不报错
+$err = "$env:LOCALAPPDATA/DpiFinder/error.txt"; Remove-Item $err -ErrorAction Ignore
+[Spi]::SetSpeed(9); [Spi]::SetAccel(6, 10, 1); Seed '{"Dpi":800}'
+$p = Start-Process $debug '--bot crash' -PassThru; Start-Sleep 4; $during = [Spi]::Speed(); Start-Sleep 6; Shot 'crash'
+Check ($during -ne 9 -and [Spi]::Speed() -eq 9 -and [Spi]::Accel() -eq '6,10,1' -and (Test-Path $err) -and $null -eq (Read-Data).Original) "after an error while monitoring: speed $during back to $([Spi]::Speed()), accel $([Spi]::Accel()), report saved $(Test-Path $err)"
+End $p; Remove-Item $err -ErrorAction Ignore
+Seed '{"Dpi":800,"Game":"CS2 / CS:GO","Sens":1.2}'
+$p = Start-Process $debug '--bot quit' -PassThru; [void]$p.Handle; $gone = $p.WaitForExit(15000)
+Check ($gone -and $p.ExitCode -eq 0 -and !(Test-Path $err)) "leaving from the tray during a test: exited $gone, code $($p.ExitCode), error report $(Test-Path $err)"
 End $p
 
 # 4. 弹窗与评分卡片的样子

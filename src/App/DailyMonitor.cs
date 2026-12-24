@@ -25,7 +25,7 @@ namespace DpiFinder
         readonly Random rnd = new Random();
         readonly List<Sample> buffer = new List<Sample>();
         Action pendingClick; double downAt; Native.POINT downPos;
-        double lastMove; bool applied, rested; int unsaved;     // rested：刚休息完，还没换档
+        double lastMove; bool applied, rested; int unsaved, others;     // others：其他鼠标的点击次数；rested：刚休息完，还没换档
         string manualDay;                 // 用户当天手动改过速度，当天不再干预
 
         public event Action<string> Notify;
@@ -37,8 +37,10 @@ namespace DpiFinder
         {
             this.store = store; this.mouse = mouse;
             timer.Tick += delegate { Tick(); };
-            // 上次没有正常退出时，先恢复用户原来的设置
-            if (store.Original != null) Restore();
+            // 上次没有正常退出时，先恢复用户原来的设置。如果速度已经不是监测设的那一档，说明重启过或用户改过，就不再动它
+            var last = store.Days.LastOrDefault();
+            if (store.Original != null && last != null && Native.PointerSpeed == last.Speed) Restore();
+            else if (store.Original != null) { store.Original = null; store.Save(); }
         }
 
         public bool Running { get { return store.Monitor.Running; } }
@@ -109,13 +111,15 @@ namespace DpiFinder
                 SetStatus("已自动暂停（全屏程序或测试运行中）");
                 return;
             }
-            if (manualDay == Today) { SetStatus("你今天手动改过指针速度，明天再继续"); return; }
+            if (manualDay == Today) { SetStatus("你今天手动改过鼠标设置，明天再继续"); return; }
             var day = Day;
-            if (applied && day != null && Native.PointerSpeed != day.Speed)
+            if (applied && day != null && (Native.PointerSpeed != day.Speed || Native.AccelOn))
             {
-                // 尊重用户的手动改动：保留新速度，今天不再记录
+                // 尊重用户的手动改动，另一项恢复原样，今天不再记录
+                if (Native.PointerSpeed == day.Speed) Native.PointerSpeed = store.Original.Speed;
+                else if (!Native.AccelOn) Native.PointerAccel = store.Original.Accel;
                 store.Original = null; applied = false; manualDay = Today; buffer.Clear(); store.Save();
-                Say("检测到你改了指针速度，今天不再记录，明天继续。");
+                Say("检测到你改了鼠标设置，今天不再记录，明天继续。");
                 return;
             }
             if (day == null)
@@ -129,7 +133,7 @@ namespace DpiFinder
                 if (repeat) store.Days.Remove(last);
                 day = new DayRecord { Date = Today, Speed = speed, Level = store.Dpi * Units.Multiplier(speed) };
                 store.Days.Add(day); store.Save();
-                Apply(speed);
+                Apply(speed); others = 0;
                 Say("今天的指针速度已换好，照常使用就行。为避免先入为主，不告诉你是哪一档。");
             }
             else if ((rested || RawMouse.Now - lastMove > BreakMs) && day.N >= DailyPlan.SwitchMoves && store.Days.Count(d => d.Date == Today) < DailyPlan.Periods)
@@ -144,7 +148,9 @@ namespace DpiFinder
             rested = false;
             if (unsaved >= 20) { unsaved = 0; store.Save(); }
             var today = store.Days.Where(d => d.Date == Today).ToList(); bool more = today.Count < DailyPlan.Periods;
-            SetStatus(string.Format("监测中：已有 {0} 天有效数据，今天记录了 {1} 次移动{2}", DailyPlan.Dates(store.Days), today.Sum(d => d.N),
+            if (store.Error != null) SetStatus("数据暂时没能存到磁盘，会继续重试");
+            else if (others >= 20 && today.Sum(d => d.N + d.Skipped) == 0) SetStatus("今天用的不是测试时那只鼠标，没有记录");
+            else SetStatus(string.Format("监测中：已有 {0} 天有效数据，今天记录了 {1} 次移动{2}", DailyPlan.Dates(store.Days), today.Sum(d => d.N),
                 more && day.N >= DailyPlan.SwitchMoves ? "，休息后换下一档" : !more && day.Valid ? "，已够" : ""));
         }
 
@@ -161,7 +167,7 @@ namespace DpiFinder
         void OnRaw(MouseEventRaw e)
         {
             if (!applied || e.Absolute) return;
-            if (store.MouseId != "" && mouse.DeviceId(e.Device) != store.MouseId) return;   // 忽略触控板和其他鼠标
+            if (store.MouseId != "" && mouse.DeviceId(e.Device) != store.MouseId) { if (e.LeftDown) others++; return; }   // 忽略触控板和其他鼠标
             Native.POINT p; Native.GetCursorPos(out p);
             if (e.Dx != 0 || e.Dy != 0)
             {

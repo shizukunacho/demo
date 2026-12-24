@@ -82,7 +82,11 @@ static class Program
         var dir = Path.Combine(Path.GetTempPath(), "dpi" + Guid.NewGuid()); var file = Path.Combine(dir, "d.json");
         var st = Store.Load(file); st.Game = "Valorant"; st.Days.Add(new DayRecord { N = 3 }); st.Save(); st.Save();
         Check(Store.Load(file).Game == "Valorant" && Store.Load(file).Days[0].N == 3, "存取数据");
-        File.WriteAllText(file, "{坏"); Check(Store.Load(file).Dpi == 800 && File.Exists(file + ".broken"), "数据损坏时保留备份");
+        File.WriteAllText(file, "{坏"); Check(Store.Load(file).Game == "Valorant" && File.Exists(file + ".broken"), "数据损坏时改用上一份备份，坏文件也留着");
+        File.WriteAllText(file + ".bak", ""); Check(Store.Load(file).Dpi == 800, "备份也损坏时从头开始，不崩溃");
+        st = Store.Load(file); st.Sens = 2;
+        using (File.Open(file + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None)) Check(!st.Save() && st.Error != null, "文件被占用时保存失败但不崩溃");
+        Check(st.Save() && st.Error == null && Store.Load(file).Sens == 2, "占用解除后能重新保存");
         File.WriteAllText(file, "{\"Dpi\":1600}"); var part = Store.Load(file);
         Check(part.Dpi == 1600 && part.Days != null && part.Monitor.Arms != null, "数据缺少字段时补默认值");
         File.WriteAllText(file, "{\"Fps\":[{\"Level\":6.315789473684211}]}");

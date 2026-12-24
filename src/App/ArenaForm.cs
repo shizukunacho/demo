@@ -121,6 +121,7 @@ namespace DpiFinder
         }
 
         // ---- 流程 ----
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Native.ImmAssociateContext(Handle, IntPtr.Zero); }     // 不让输入法截走评分用的 1 2 3
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
