@@ -93,12 +93,14 @@ foreach ($m in 'desktop', 'fps') {
 }
 
 # 8000 Hz 鼠标：每秒 8000 个事件时不丢计数、不积压、画面不卡
-Seed '{"Dpi":800,"Game":"CS2 / CS:GO","Sens":1.2}'
-$p = Start-Process $debug '--bot flood' -PassThru
-for ($t = 0; $t -lt 40 -and !(Test-Path flood.txt); $t += 2) { Start-Sleep 2 }
-Start-Sleep 1; $c = if (Test-Path flood.txt) { Get-Content flood.txt } else { 'none' }; End $p
-$n = @([regex]::Matches($c, '\d+') | ForEach-Object { [int]$_.Value })
-Check ($n.Count -eq 4 -and $n[0] -gt 24000 -and $n[1] -eq $n[0] -and $n[2] -lt 100 -and $n[3] -ge 30) "8000 Hz mouse for 4 s during a test: $c"
+foreach ($m in 'desktop', 'fps') {
+  Seed '{"Dpi":800,"Game":"CS2 / CS:GO","Sens":1.2}'; Remove-Item flood.txt -ErrorAction Ignore
+  $p = Start-Process $debug "--bot flood $m" -PassThru
+  for ($t = 0; $t -lt 40 -and !(Test-Path flood.txt); $t += 2) { Start-Sleep 2 }
+  Start-Sleep 1; $c = if (Test-Path flood.txt) { Get-Content flood.txt } else { 'none' }; End $p
+  $n = @([regex]::Matches($c, '\d+') | ForEach-Object { [int]$_.Value })
+  Check ($n.Count -eq 5 -and $n[0] -gt 24000 -and $n[1] -eq $n[0] -and $n[2] -lt 20 -and $n[4] -ge 50) "8000 Hz mouse for 4 s, $m test: $c"
+}
 
 # 不同画面大小的绘制耗时。虚拟机的屏幕调不到 4K，所以在内存里画
 $p = Start-Process $debug '--bot bench' -PassThru

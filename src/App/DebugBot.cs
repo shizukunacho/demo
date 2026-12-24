@@ -1,5 +1,6 @@
 #if DEBUG
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -30,7 +31,7 @@ namespace DpiFinder
             main.Shown += delegate
             {
                 var t = new Timer { Interval = 800 };   // 等主窗口焦点稳定，和真人点按钮的时机一致
-                t.Tick += delegate { t.Stop(); if (what == "script") Script(main, args[i + 2]); else if (what == "details") main.ShowDetails(); else if (what == "daily") Daily(main); else if (what == "turn") Turn(main); else if (what == "bench") Bench(main); else if (what == "game") Listen(main); else if (what == "flood") Flood(main); else if (what == "crash") { main.Monitor.Start(new[] { 8, 12, 14 }.ToList()); After(4000, () => { throw new InvalidOperationException("测试用的错误"); }); } else if (what == "quit") { main.RunTest(TestMode.Fps); After(2500, main.Quit); } else Test(main, what == "fps" ? TestMode.Fps : TestMode.Desktop); };
+                t.Tick += delegate { t.Stop(); if (what == "script") Script(main, args[i + 2]); else if (what == "details") main.ShowDetails(); else if (what == "daily") Daily(main); else if (what == "turn") Turn(main); else if (what == "bench") Bench(main); else if (what == "game") Listen(main); else if (what == "flood") Flood(main, args[i + 2] == "fps" ? TestMode.Fps : TestMode.Desktop); else if (what == "crash") { main.Monitor.Start(new[] { 8, 12, 14 }.ToList()); After(4000, () => { throw new InvalidOperationException("测试用的错误"); }); } else if (what == "quit") { main.RunTest(TestMode.Fps); After(2500, main.Quit); } else Test(main, what == "fps" ? TestMode.Fps : TestMode.Desktop); };
                 t.Start();
             };
         }
@@ -175,22 +176,23 @@ namespace DpiFinder
         }
 
         /// <summary>模拟 8000 Hz 回报率的鼠标：测试进行中连发 4 秒，核对计数有没有丢、处理有没有积压、画面有没有卡住。</summary>
-        static void Flood(MainForm main)
+        static void Flood(MainForm main, TestMode mode)
         {
-            var a = main.RunTest(TestMode.Fps); int got = 0, sent = 0, frames = 0; double end = 0, last = 0; int step = 0;
+            var a = main.RunTest(mode); int sent = 0, got = 0, frames = 0, step = 0; double end = 0; var at = new double[40000]; var lag = new List<double>();
             var t = new Timer { Interval = 1200 };
             t.Tick += delegate
             {
                 if (step == 0) { Click(); step = 1; return; }
                 if (step == 1)
                 {
-                    step = 2; frames = a.PaintMs.Count; main.Mouse.Input += e => { got += Math.Abs(e.Dx); last = RawMouse.Now; };
+                    step = 2; frames = a.PaintMs.Count; main.Mouse.Input += e => { if (got < at.Length) lag.Add(RawMouse.Now - at[got]); got++; };
                     new System.Threading.Thread(() =>
                     {
                         double start = RawMouse.Now, now;
-                        while ((now = RawMouse.Now - start) < 4000)
+                        while ((now = RawMouse.Now) - start < 4000)
                         {
-                            int due = Math.Min(64, (int)(now * 8) - sent); if (due < 1) { System.Threading.Thread.SpinWait(200); continue; }
+                            int due = Math.Min(8, (int)((now - start) * 8) - sent); if (due < 1) { System.Threading.Thread.SpinWait(200); continue; }
+                            for (int k = sent; k < sent + due; k++) at[k] = now;
                             var many = Enumerable.Range(sent, due).Select(k => new INPUT { M = new MOUSEINPUT { Dx = k / 400 % 2 == 0 ? 1 : -1, Flags = 1 } }).ToArray();
                             sent += (int)SendInput((uint)due, many, Marshal.SizeOf(typeof(INPUT)));
                         }
@@ -199,8 +201,8 @@ namespace DpiFinder
                     return;
                 }
                 if (end == 0 || RawMouse.Now - end < 1500) return;
-                t.Stop();
-                System.IO.File.WriteAllText("flood.txt", string.Format(System.Globalization.CultureInfo.InvariantCulture, "sent {0} received {1} lag {2:0} fps {3:0}", sent, got, Math.Max(0, last - end), (a.PaintMs.Count - frames) / 4.0));
+                t.Stop(); lag.Sort();
+                System.IO.File.WriteAllText("flood.txt", string.Format(System.Globalization.CultureInfo.InvariantCulture, "sent {0} received {1} delay_median {2:0} delay_max {3:0} fps {4:0}", sent, got, lag[lag.Count / 2], lag[lag.Count - 1], (a.PaintMs.Count - frames) / 4.0));
             };
             t.Start();
         }

@@ -195,6 +195,7 @@ namespace DpiFinder
                     Invalidate();
                 }
                 if (State == Phase.Run) samples.Add(new Sample(e.Time, X, Y));
+                KeepPainting();
             }
             if (e.LeftDown)
             {
@@ -257,18 +258,28 @@ namespace DpiFinder
         float Unit { get { return DeviceDpi / 96f; } }
         void InvalidateCursor() { float u = Unit; Invalidate(new Rectangle((int)(X - 3 * u), (int)(Y - 3 * u), (int)(24 * u), (int)(32 * u))); }
 
+        double paintedAt, paintCost;      // 上一帧开始的时刻和耗时（含拷贝到屏幕），毫秒
+        protected override void WndProc(ref Message m)
+        {
+            bool paint = m.Msg == 0x0F;
+            if (paint) paintedAt = RawMouse.Now;
+            base.WndProc(ref m);
+            if (paint) paintCost = RawMouse.Now - paintedAt;
+#if DEBUG
+            if (paint && State == Phase.Run) PaintMs.Add(paintCost);
+#endif
+        }
+
+        /// <summary>
+        /// 系统只在没有其他消息时才重绘。高回报率鼠标（如 8000 Hz）的消息接连不断，画面会一直停住，
+        /// 所以隔够时间就主动画一帧，绘制最多占一半时间，不耽误处理鼠标。
+        /// </summary>
+        void KeepPainting() { if (RawMouse.Now - paintedAt >= Math.Max(4, 2 * paintCost)) Update(); }
+
 #if DEBUG
         internal readonly List<double> PaintMs = new List<double>();
         Size? pretend;      // 计时用：假装窗口有这么大
         internal new Size ClientSize { get { return pretend ?? base.ClientSize; } }
-
-        /// <summary>计整个绘制消息的耗时，包括申请画布和拷贝到屏幕。</summary>
-        protected override void WndProc(ref Message m)
-        {
-            double t0 = RawMouse.Now; bool run = m.Msg == 0x0F && State == Phase.Run;
-            base.WndProc(ref m);
-            if (run) PaintMs.Add(RawMouse.Now - t0);
-        }
 
         /// <summary>在内存里画指定大小的画面，返回每帧的中位耗时：申请画布、绘制、拷贝。</summary>
         internal double[] Bench(Size size, bool keep)
