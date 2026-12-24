@@ -11,8 +11,9 @@ $debug = Resolve-Path src/bin/Debug/net48/DpiFinder.exe
 $release = Resolve-Path src/bin/Release/net48/DpiFinder.exe
 $data = "$env:LOCALAPPDATA/DpiFinder/data.json"
 New-Item -ItemType Directory -Force shots | Out-Null
-$script:failed = 0
-function Check($ok, $text) { if ($ok) { "::notice::OK $text" } else { $script:failed++; "::error::FAIL $text" } }
+$script:failed = 0; $script:log = @()      # GitHub 每步最多显示 10 条，所以最后合成一条输出
+function Note($text) { $script:log += $text; $text }
+function Check($ok, $text) { if ($ok) { Note "OK $text" } else { $script:failed++; Note "FAIL $text" } }
 function Shot($name) {
   $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
   $g = [System.Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size); $i.Save("$PWD/shots/$name.png") }
@@ -20,9 +21,10 @@ function Seed($json) { New-Item -ItemType Directory -Force (Split-Path $data) | 
 function Read-Data { for ($k = 0; $k -lt 5; $k++) { try { return Get-Content $data -Raw | ConvertFrom-Json } catch { Start-Sleep -Milliseconds 300 } } }
 function End($p) { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
 
+try {
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force; Start-Sleep 3 } catch { "resolution unchanged: $_" }
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-"::notice::$([Environment]::OSVersion.VersionString), screen $($b.Width)x$($b.Height), pointer speed $([Spi]::Speed()), accel $([Spi]::Accel())"
+Note "$([Environment]::OSVersion.VersionString), screen $($b.Width)x$($b.Height), pointer speed $([Spi]::Speed()), accel $([Spi]::Accel())"
 
 # 1. Raw Input 不受加速影响
 Seed '{"Dpi":800}'
@@ -39,7 +41,7 @@ foreach ($m in 'desktop', 'fps') {
   for ($t = 0; $t -lt 90 -and $n -lt 18; $t += 2) { Start-Sleep 2; $n = @((Read-Data).$key).Count }
   Start-Sleep 3; Shot "$m-result"
   Check ($n -eq 18 -and !$p.HasExited) "$m test saved $n of 18 blocks in about $t s"
-  "::notice::$m painting: $(if (Test-Path paint.txt) { Get-Content paint.txt } else { 'not measured' })"
+  Note "$m painting: $(if (Test-Path paint.txt) { Get-Content paint.txt } else { 'not measured' })"
   End $p
 }
 
@@ -54,7 +56,7 @@ Check ($d.Original.Speed -eq $before) "original speed $before saved as $($d.Orig
 Shot 'daily'; Start-Sleep 40; End $p
 $d = Read-Data; $o = $d.Original
 Check ($d.Days[0].N -gt 0) "monitoring recorded $($d.Days[0].N) moves after skipping $($d.Days[0].Skipped)"
-"::notice::after killing the app: speed $([Spi]::Speed()), accel $([Spi]::Accel()), saved original $($o.Speed)"
+Note "after killing the app: speed $([Spi]::Speed()), accel $([Spi]::Accel()), saved original $($o.Speed)"
 $d.Monitor.Running = $false; $d.Original = @{ Speed = $before; Accel = @($accel -split ',' | ForEach-Object { [int]$_ }) }
 Seed ($d | ConvertTo-Json -Depth 9)
 $p = Start-Process $release '--tray' -PassThru; Start-Sleep 5
@@ -72,4 +74,6 @@ Seed '{"Dpi":800}'
 $p = Start-Process $release -PassThru; Start-Sleep 5; Shot 'release'
 Check (!$p.HasExited) 'release build starts and keeps running'
 End $p
+} catch { $script:failed++; Note "FAIL script stopped: $_" }
+"::$(if ($script:failed) { 'error' } else { 'notice' })::" + ($script:log -join '%0A')
 exit $script:failed

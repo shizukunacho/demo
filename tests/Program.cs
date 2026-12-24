@@ -63,6 +63,9 @@ static class Program
         Check(Fps.Levels(null).Select(l => Math.Round(360 / l)).SequenceEqual(new double[] { 80, 57, 40, 28, 20, 14 }), "FPS 首次档位");
         Check(Fps.Levels(new Decision { Best = 360 / 14.0 }).Select(l => Math.Round(360 / l)).SequenceEqual(new double[] { 40, 28, 20, 14, 10, 7 })
             && Fps.Levels(new Decision { Best = 360 / 80.0 }).Select(l => Math.Round(360 / l)).First() == 160, "FPS 范围随上次结果移动");
+        var slowest = Fps.Levels(new Decision { Best = 360 / 113.0 }); var fastest = Fps.Levels(new Decision { Best = 360 / 7.0 });
+        Check(Fps.AtLimit(new Decision { Levels = slowest, Best = 360 / 113.0 }) && Fps.AtLimit(new Decision { Levels = fastest, Best = 360 / 7.0 })
+            && !Fps.AtLimit(new Decision { Levels = Fps.Levels(null), Best = 360 / 14.0 }), "到了能测的极限就不再提示移动范围");
 
         Check(Near(Units.Cm360(800, 0.022), 51.95, .01), "eDPI 800 的 CS2 约为 51.95 cm/360");
         Check(Near(Units.Edpi(Units.Cm360(280, .07), .022), 280 * .07 / .022, 1e-6), "Valorant 与 CS2 互相换算");

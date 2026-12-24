@@ -60,7 +60,7 @@ namespace DpiFinder
         }
 
         /// <summary>已经测到刻度的尽头，再测也不会移动范围。</summary>
-        public static bool AtLimit(Decision d) { return d.Best < 3 ? d.Levels[0] <= Ladder[0] : d.Levels[d.Levels.Length - 1] >= Ladder[Ladder.Length - 1]; }
+        public static bool AtLimit(Decision d) { return d.Faster ? d.Levels[d.Levels.Length - 1] >= Ladder[Ladder.Length - 1] : d.Levels[0] <= Ladder[0]; }
     }
 
     /// <summary>短测试的档位与分析。</summary>
