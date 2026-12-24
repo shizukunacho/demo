@@ -27,7 +27,7 @@ namespace DpiFinder
         readonly UiInput dpi = new UiInput("鼠标 DPI"), sens = new UiInput("游戏内灵敏度"), cm = new UiInput("转一圈的距离，厘米");
         readonly UiPicker game; readonly UiToggle autostart = new UiToggle("开机自动启动");
 
-        const int W = 980, HeroH = 300, H = 672, Pad = 44, Right = 664;
+        const int W = 980, HeroH = 300, H = 672, Pad = 44, Side = 664;
         static readonly string[,] Steps =
         {
             { "桌面点击", "6 分钟，找出适合的鼠标 DPI" },
@@ -90,8 +90,8 @@ namespace DpiFinder
             Put(Controls[0], 0, 0, W, HeroH);
             Put(details, W - Pad - 104, 28, 104, 36); Put(firstTest, Pad, 150, 176, 44);
             var buttons = new[] { desktopButton, fpsButton, monitorButton };
-            for (int i = 0; i < 3; i++) Put(buttons[i], Right - 48 - 92, StepY(i) + 8, 92, 40);
-            float x = Right, w = W - Pad - Right, y = HeroH + 30;
+            for (int i = 0; i < 3; i++) Put(buttons[i], Side - 48 - 92, StepY(i) + 8, 92, 40);
+            float x = Side, w = W - Pad - Side, y = HeroH + 30;
             Put(dpi, x, y + 22, w - 104, 42); Put(measure, x + w - 96, y + 22, 96, 42);
             Put(game, x, y + 100, w, 42);
             bool custom = Game.Find(Store.Game).Custom;
@@ -107,19 +107,19 @@ namespace DpiFinder
                 for (int i = 0; i < 3; i++)
                 {
                     float y = StepY(i);
-                    if (i > 0) g.DrawLine(line, Pad * s, (y - 16) * s, (Right - 48) * s, (y - 16) * s);
+                    if (i > 0) g.DrawLine(line, Pad * s, (y - 16) * s, (Side - 48) * s, (y - 16) * s);
                     Ui.Draw(g, Steps[i, 0], Ui.Text(18 * s, true), Ui.Ink, Pad * s, y * s);
                     Ui.Draw(g, Steps[i, 1], Ui.Text(13.5f * s), Ui.Dim, Pad * s, (y + 30) * s);
                     Progress(g, i, (y + 58) * s, s);
                 }
-                g.DrawLine(line, (Right - 24) * s, (HeroH + 30) * s, (Right - 24) * s, (H - 24) * s);
+                g.DrawLine(line, (Side - 24) * s, (HeroH + 30) * s, (Side - 24) * s, (H - 24) * s);
             }
-            var lf = Ui.Text(13 * s); float x = Right * s, top = HeroH + 30; var gm = Game.Find(Store.Game);
+            var lf = Ui.Text(13 * s); float x = Side * s, top = HeroH + 30; var gm = Game.Find(Store.Game);
             Ui.Draw(g, "鼠标 DPI", lf, Ui.Dim, x, (top - 1) * s);
             Ui.Draw(g, "游戏", lf, Ui.Dim, x, (top + 77) * s);
             if (gm.Plays) Ui.Draw(g, "游戏内灵敏度", lf, Ui.Dim, x, (top + 155) * s);
             if (gm.Custom) Ui.Draw(g, "转一圈（cm）", lf, Ui.Dim, cm.Left, (top + 155) * s);
-            Ui.Draw(g, derived, lf, derivedWarn ? Ui.Warn : Ui.Dim, x, (top + (gm.Plays ? 230 : 155)) * s, (W - Pad - Right) * s);
+            Ui.Draw(g, derived, lf, derivedWarn ? Ui.Warn : Ui.Dim, x, (top + (gm.Plays ? 230 : 155)) * s, (W - Pad - Side) * s);
         }
 
         /// <summary>进度条：短测试以 6 轮为满，日常监测以 6 天为满。</summary>
@@ -307,7 +307,8 @@ namespace DpiFinder
                 a.Add(!r.HasFps ? "游戏灵敏度已按新 DPI 换算，瞄准手感不变。"
                     : useDpi < r.MinDpi ? string.Format("DPI 低于 {0} 时准星会跳像素，可以把 DPI 翻倍，同时把游戏灵敏度减半。", Units.RoundDpi(r.MinDpi))
                     : r.FpsAtEdge ? "瞄准成绩在测试范围的边缘最好，请以此为起点按手感微调。"
-                    : string.Format("瞄准时转一圈 {0:0} 到 {1:0} cm 都合适{2}。", r.CmLow, r.CmHigh, r.KeepFps ? "，游戏灵敏度不用改" : ""));
+                    : string.Format("瞄准时转一圈 {0:0} 到 {1:0} cm 都合适{2}。", r.CmLow, r.CmHigh, !r.KeepFps ? "" : Math.Abs(r.Sens - Store.Sens) < 0.0005 || r.Edpi <= 0 ? "，现在的手感不用改"
+                        : "。现在的手感不用改，但换 DPI 后要把灵敏度改为 " + r.Sens.ToString("0.###")));
             }
             kicker = figures.Count == 0 ? "DPI Finder" : sure ? "你的方案" : "初步方案，再测一次会更准";
             advice = figures.Count == 0 ? "先做桌面点击测试，约 6 分钟。" : string.Join("\n", a);

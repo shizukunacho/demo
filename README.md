@@ -6,6 +6,8 @@
 
 程序没有代码签名，首次运行时 Windows 可能提示“已保护你的电脑”，点“更多信息”→“仍要运行”。不放心可以自己编译，见文末。
 
+42 秒宣传片：[video/DPI-Finder.mp4](video/DPI-Finder.mp4)（操作由模拟用户完成，结果画面为示例数据）
+
 ## 怎么用
 
 1. 填写鼠标当前的 DPI。不确定就点“用尺子测”。
@@ -79,3 +81,5 @@
 dotnet build src -c Release
 dotnet run -c Release --project tests
 ```
+
+宣传片由 `video/promo.html` 逐帧导出，改完字幕或时间点后运行 `video/make.sh` 重新生成。

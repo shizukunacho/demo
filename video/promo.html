@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><meta charset="utf-8"><title>DPI Finder 宣传视频</title>
+<style>@font-face{font-family:Num;src:url(assets/num.woff2)}body{margin:0;background:#000}canvas{display:block}</style>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+"use strict";
+// 整部片子由 render(t) 决定，逐帧导出，见 make.sh
+const DURATION = 42, FPS = 60, W = 1920, H = 1080;
+const g = document.getElementById("c").getContext("2d");
+const C = { deep: "#10342B", deepLine: "#2B5247", onDim: "#A9C4BA", mint: "#43C296", sun: "#FFC857", field: "#F1F5F3", line: "#DFE6E2", ink: "#15201B", dim: "#5B6963", accent: "#0E7C5B", soft: "#DFF2EA" };
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const p = (t, a, b) => clamp((t - a) / (b - a));
+const out = u => 1 - (1 - u) ** 4, io = u => u < .5 ? 8 * u ** 4 : 1 - (-2 * u + 2) ** 4 / 2, jerk = u => u ** 3 * (10 - 15 * u + 6 * u * u);
+const back = u => u <= 0 ? 0 : u >= 1 ? 1 : 1 + 2.2 * (u - 1) ** 3 + 1.2 * (u - 1) ** 2;
+const mix = (a, b, u) => a + (b - a) * u;
+
+const zh = (px, w = 700) => `${w} ${px}px "Noto Sans CJK SC"`, num = px => `600 ${px}px Num, "Noto Sans CJK SC"`;
+function text(s, x, y, font, color, align = "left", alpha = 1) {
+  if (alpha <= 0) return;
+  g.save(); g.globalAlpha *= alpha; g.font = font; g.fillStyle = color; g.textAlign = align; g.textBaseline = "alphabetic"; g.fillText(s, x, y); g.restore();
+}
+// 文字从下方滑入，时间到了直接消失（硬切更有节奏）
+function line(t, a, b, s, x, y, font, color, align) {
+  if (t < a || t >= b) return;
+  const u = out(p(t, a, a + .45));
+  text(s, x, y + 46 * (1 - u), font, color, align, u);
+}
+function fill(c) { g.fillStyle = c; g.fillRect(0, 0, W, H); }
+function box(x, y, w, h, r, c) { g.fillStyle = c; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); }
+function disc(x, y, r, c) { g.fillStyle = c; g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 7); g.fill(); }
+function ring(x, y, r, c, w) { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); }
+function target(x, y, r, s = 1) { if (s <= 0) return; ring(x, y, (r + 14) * s, "rgba(14,124,91,.45)", 4); disc(x, y, r * s, C.accent); }
+function cursor(x, y, k) {
+  g.save(); g.translate(x, y); g.scale(k, k); g.beginPath();
+  [[0, 0], [0, 17], [4, 13.4], [6.8, 19.6], [9.4, 18.4], [6.7, 12.4], [12, 12.2]].forEach(([a, b], i) => i ? g.lineTo(a, b) : g.moveTo(a, b));
+  g.closePath(); g.shadowColor = "rgba(0,0,0,.25)"; g.shadowBlur = 10; g.shadowOffsetY = 4; g.fillStyle = "#fff"; g.fill();
+  g.shadowColor = "transparent"; g.strokeStyle = "#111"; g.lineWidth = 1.3; g.lineJoin = "round"; g.stroke(); g.restore();
+}
+// 路径：[[t0,t1,x,y,弯曲]…]，从起点依次平滑移动
+function along(start, moves, t) {
+  let [x, y] = start;
+  for (const [a, b, nx, ny, bend = 0] of moves) {
+    if (t <= a) break;
+    const u = jerk(p(t, a, b)), arc = Math.sin(Math.PI * u) * bend, len = Math.hypot(nx - x, ny - y) || 1;
+    const X = mix(x, nx, u) - (ny - y) / len * arc, Y = mix(y, ny, u) + (nx - x) / len * arc;
+    if (t < b) return [X, Y];
+    x = nx; y = ny;
+  }
+  return [x, y];
+}
+function trail(start, moves, t, color, w, from = 0) {
+  g.strokeStyle = color; g.lineWidth = w; g.lineCap = g.lineJoin = "round"; g.beginPath();
+  for (let k = from, first = true; k <= t; k += 1 / 120, first = false) { const [x, y] = along(start, moves, k); first ? g.moveTo(x, y) : g.lineTo(x, y); }
+  g.stroke();
+}
+function ruler(y, s, o) {
+  const lo = Math.log2(o.lo), hi = Math.log2(o.hi), X = v => mix(o.x0, o.x1, (Math.log2(v) - lo) / (hi - lo));
+  if (o.band) { const [a, b, u] = o.band, m = Math.sqrt(a * b); box(X(mix(m, a, u)), y - 62 * s, X(mix(m, b, u)) - X(mix(m, a, u)), 62 * s, 10 * s, C.mint); }
+  for (let v = o.lo; v <= o.hi; v += v < 1000 ? 50 : v < 3200 ? 100 : 400) {
+    const major = [200, 400, 800, 1600, 3200, 6400].includes(v), inBand = o.band && o.band[2] > .9 && v >= o.band[0] && v <= o.band[1];
+    g.strokeStyle = inBand ? "#238062" : major ? C.onDim : "#52786C"; g.lineWidth = 3 * s; g.beginPath(); g.moveTo(X(v), y); g.lineTo(X(v), y - (major ? 40 : 20) * s); g.stroke();
+    if (major) text(v, X(v), y + 46 * s, num(32 * s), C.onDim, "center");
+  }
+  g.strokeStyle = C.onDim; g.lineWidth = 3 * s; g.beginPath(); g.moveTo(o.x0, y); g.lineTo(o.x1, y); g.stroke();
+  return X;
+}
+function pin(x, y, h, c) { g.strokeStyle = c; g.lineWidth = 9; g.lineCap = "round"; g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - h); g.stroke(); }
+
+const img = {};
+const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error(src)); i.src = src; });
+
+// ---- 分镜 ----
+const hookStart = [430, 640], hookMoves = [[.5, .92, 1660, 330, -60], [1.02, 1.26, 1190, 452, 20], [1.36, 1.56, 1472, 372, 0], [1.66, 1.86, 1366, 402, 0]];
+function hook(t) {
+  fill(C.field);
+  target(1360, 400, 40, back(p(t, .05, .4)));
+  trail(hookStart, hookMoves, Math.min(t, 1.9), "rgba(14,124,91,.55)", 7, .5);
+  const hit = p(t, 2, 2.35); if (hit > 0 && hit < 1) ring(1360, 400, 40 + 120 * out(hit), `rgba(14,124,91,${1 - hit})`, 6);
+  const [x, y] = along(hookStart, hookMoves, t); cursor(x, y, t > 1.98 && t < 2.1 ? 3.7 : 4);
+  line(t, 1, 3.5, "又冲过头了？", 150, 880, zh(128), C.ink);
+  line(t, 3.5, 6, "不一定怪你的手。", 150, 800, zh(112), C.ink);
+  line(t, 4.25, 6, "可能是鼠标速度不适合你。", 150, 930, zh(76, 500), C.accent);
+  const grow = io(p(t, 5.4, 6)); if (grow > 0) disc(1360, 400, 40 + 1900 * grow, C.deep);
+}
+const values = [[6, 800], [7, 400], [7.5, 1600], [8, 3200], [8.5, 600], [9, 1200], [9.5, 2400], [10, 1000], [10.5, 500], [11, 1800]];
+function question(t) {
+  fill(C.deep);
+  let i = values.length - 1; while (values[i][0] > t) i--;
+  const prev = i ? values[i - 1][1] : 800, v = values[i][1], u = out(p(t, values[i][0], values[i][0] + .3)), now = 2 ** mix(Math.log2(prev), Math.log2(v), u);
+  text(Math.round(now / 50) * 50, W / 2, 640, num(440), "#fff", "center", p(t, 6, 6.2));
+  const X = ruler(860, 1.25, { lo: 200, hi: 6400, x0: 130, x1: 1790 }); pin(X(now), 860, 104, C.sun);
+  line(t, 6.2, 9, "该用多少 DPI？", W / 2, 210, zh(84), C.onDim, "center");
+  line(t, 9, 12, "别人的设置，适合的是别人的手。", W / 2, 210, zh(84), C.sun, "center");
+}
+function footage(t, src, a, title, sub) {
+  g.drawImage(src, 0, 0, W, H);
+  const u = out(p(t, a + .1, a + .6)), y = 1080 - 250 * u;
+  box(80, y, 850, 180, 24, C.deep);
+  text(title, 130, y + 82, zh(56), "#fff"); text(sub, 130, y + 140, zh(34, 400), C.onDim);
+}
+const lanes = [
+  { y: 440, name: "太慢", note: "中途停下，抬起鼠标再来", tag: "停顿", at: .56, moves: j => [[0, .42, .55, j * .5, 14], [.68, 1.02, .97, j, 6], [1.08, 1.22, 1, 0]] },
+  { y: 640, name: "刚好", note: "一次到位", tag: null, moves: j => [[0, .5, .985, j * .4, 16], [.55, .67, 1, 0]] },
+  { y: 840, name: "太快", note: "冲过头，再拉回来", tag: "冲过头", at: 1.13, moves: j => [[0, .34, 1.13 + j * .001, j, -18], [.4, .58, .94, -j * .5, 0], [.64, .8, 1.02, j * .3, 0], [.85, .96, 1, 0]] },
+];
+const jit = [10, -26, 22, -8, 30];
+function moves(t) {
+  fill("#fff");
+  line(t, 20.15, 27.1, "它看你怎么移动鼠标，不只看快慢。", 130, 200, zh(76), C.ink);
+  lanes.forEach((l, k) => {
+    const a = 20.7 + k * .25, u = out(p(t, a, a + .5)); if (u <= 0) return;
+    g.save(); g.globalAlpha = u; g.translate(0, 40 * (1 - u));
+    box(130, l.y - 90, 1660, 178, 20, k === 1 ? C.soft : C.field);
+    text(l.name, 180, l.y + 2, zh(54), C.ink); text(l.note, 180, l.y + 50, zh(28, 400), C.dim);
+    const x0 = 680, L = 820, T = 1.35; target(x0 + L, l.y, 20);
+    let pos = [x0, l.y];
+    for (let n = 0; n < 4; n++) {
+      const s = a + .4 + n * T; if (t < s) break;
+      const mv = l.moves(jit[n]).map(([p0, p1, fx, dy, b]) => [p0, p1, x0 + L * fx, l.y + dy, b]);
+      trail([x0, l.y], mv, Math.min(t - s, T), "rgba(14,124,91,.5)", 5); pos = along([x0, l.y], mv, t - s);
+    }
+    cursor(pos[0], pos[1], 2.4);
+    if (l.tag) { const q = back(p(t, a + 1.7, a + 2.05)); if (q > 0) { g.font = zh(28); const w = g.measureText(l.tag).width + 36, cx = x0 + L * l.at; g.save(); g.translate(cx, l.y - 62); g.scale(q, q); box(-w / 2, -24, w, 48, 24, C.sun); text(l.tag, 0, 10, zh(28), C.deep, "center"); g.restore(); } }
+    g.restore();
+  });
+}
+function result(t) {
+  fill(C.deep);
+  // 真实界面截图，先整体再推近到结果
+  const u = out(p(t, 27, 27.7)), z = io(p(t, 28.6, 29.8)), i = img.main, k0 = 1180 / i.width, k1 = 1760 / i.width, k = mix(k0, k1, z);
+  const w = i.width * k, h = i.height * k, x = (W - w) / 2, y = mix(mix(1100, 236, u), 250, z);
+  g.save(); g.shadowColor = "rgba(0,0,0,.45)"; g.shadowBlur = 60; g.shadowOffsetY = 24; box(x, y, w, h, 18, "#fff"); g.restore();
+  g.save(); g.beginPath(); g.roundRect(x, y, w, h, 18); g.clip(); g.imageSmoothingQuality = "high"; g.drawImage(i, x, y, w, h); g.restore();
+  g.strokeStyle = C.deepLine; g.lineWidth = 3; g.beginPath(); g.roundRect(x, y, w, h, 18); g.stroke();
+  line(t, 27.3, 29.4, "直接给你一套设置。", W / 2, 150, zh(80), "#fff", "center");
+  line(t, 29.4, 33, "DPI、游戏灵敏度、eDPI，一次算好。", W / 2, 150, zh(80), C.sun, "center");
+  text("画面为示例数据", W - 50, 56, zh(24, 400), C.onDim, "right");
+}
+const days = [1, 0, 2, 0, 2, 1, 2, 1, 0];
+function daily(t) {
+  fill(C.field);
+  line(t, 33.1, 37, "想更有把握，就让它陪你用几天。", 130, 220, zh(80), C.ink);
+  line(t, 33.6, 37, "每天随机换一档速度，用你的真实操作来验证。", 130, 310, zh(42, 400), C.dim);
+  days.forEach((d, i) => {
+    const u = back(p(t, 33.9 + i * .14, 34.35 + i * .14)), h = [190, 270, 350][d], x = 130 + i * 187;
+    box(x, 820 - h * u, 160, Math.max(1, h * u), 16, [C.mint, C.accent, C.deep][d]);
+    text("第 " + (i + 1) + " 天", x + 80, 870, zh(28, 400), C.dim, "center", clamp(u));
+  });
+  line(t, 34.6, 37, "柱子高低表示当天的速度", 1786, 980, zh(28, 400), C.dim, "right");
+  line(t, 35.4, 37, "不联网，不记录键盘。", 130, 985, zh(48), C.accent);
+}
+function end(t) {
+  if (t < 37.5) daily(t);
+  const u = io(p(t, 36.9, 37.45)); disc(960, 1080, 2300 * u, C.sun);
+  if (t < 37.3) return;
+  g.save(); const s = back(p(t, 37.4, 37.9)); g.translate(W / 2, 330); g.scale(s, s); box(-85, -85, 170, 170, 38, C.deep);
+  g.lineCap = "round"; g.lineWidth = 10; g.strokeStyle = "#fff"; [[-48, 32], [-22, 18], [22, 18], [48, 32]].forEach(([x, h]) => { g.beginPath(); g.moveTo(x, 42); g.lineTo(x, 42 - h); g.stroke(); });
+  g.lineWidth = 15; g.strokeStyle = C.sun; g.beginPath(); g.moveTo(0, 42); g.lineTo(0, -44); g.stroke(); g.restore();
+  line(t, 37.7, 43, "DPI Finder", W / 2, 590, num(170), C.deep, "center");
+  line(t, 38, 43, "找到适合你的鼠标速度", W / 2, 700, zh(64), C.deep, "center");
+  const b = back(p(t, 38.6, 39)); if (b > 0) { const beat = 1 + .025 * Math.max(0, 1 - ((t - 39) % 1) * 5) * (t > 39); g.save(); g.translate(W / 2, 830); g.scale(b * beat, b * beat); box(-270, -58, 540, 116, 58, C.deep); text("下载 DpiFinder.exe", 0, 17, zh(46), "#fff", "center"); g.restore(); }
+  line(t, 39.2, 43, "不到 100 KB　　不用安装　　Windows 10 / 11", W / 2, 965, zh(36, 500), C.deep, "center");
+}
+
+async function render(t) {
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
+  if (t < 6) hook(t); else if (t < 12) question(t);
+  else if (t < 16) footage(t, await load(`assets/desktop/${String(Math.floor((t - 12) * 90 + 1.001)).padStart(4, 0)}.jpg`), 12, "点 6 分钟圆点", "程序自动模拟 6 档速度，不用改鼠标设置");
+  else if (t < 20) footage(t, await load(`assets/fps/${String(Math.floor((t - 16) * 90 + 1.001)).padStart(4, 0)}.jpg`), 16, "FPS 瞄准也能测", "支持 CS2、Valorant、Apex、守望先锋 2");
+  else if (t < 27) moves(t); else if (t < 33) result(t); else if (t < 36.9) daily(t); else end(t);
+}
+async function ready() { img.main = await load("assets/main.png"); await document.fonts.load('600 100px Num'); await document.fonts.load('700 50px "Noto Sans CJK SC"'); }
+</script></html>

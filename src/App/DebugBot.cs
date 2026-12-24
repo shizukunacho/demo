@@ -24,6 +24,9 @@ namespace DpiFinder
             int i = Array.IndexOf(args, "--bot");
             if (i < 0) return;
             string what = args[i + 1];
+            if (what == "counts") { main.Shown += delegate { Counts(main); }; return; }
+            Native.PointerAccel = new[] { 0, 0, 0 };   // Wine 会对 SendInput 的移动也做加速，真实 Windows 的 Raw Input 不会
+            if (what == "human") { main.Shown += delegate { Human(main, args[i + 2] == "fps" ? TestMode.Fps : TestMode.Desktop); }; return; }
             main.Shown += delegate
             {
                 var t = new Timer { Interval = 800 };   // 等主窗口焦点稳定，和真人点按钮的时机一致
@@ -78,6 +81,60 @@ namespace DpiFinder
             };
             t.Start();
         }
+
+        /// <summary>动作接近真人的模拟用户：反应、平滑的大幅移动、修正；太慢会抬鼠标，太快会冲过头。</summary>
+        static void Human(MainForm main, TestMode mode)
+        {
+            var rnd = new Random(11); ArenaForm arena = null;
+            double tx = double.NaN, wait = RawMouse.Now + 2500, fx = 0, fy = 0, t0 = 0, dur = 0, gx = 0, gy = 0, px = 0, py = 0; int stage = 0;
+            var t = new Timer { Interval = 5 };
+            t.Tick += delegate
+            {
+                double now = RawMouse.Now;
+                if (now < wait) return;
+                if (arena == null) { arena = main.RunTest(mode); wait = now + 1500; return; }
+                if (arena.IsDisposed || arena.State == ArenaForm.Phase.Done) { t.Stop(); return; }
+                double speed = Math.Log(arena.Gain * (mode == TestMode.Fps ? 1 / .1 : main.Store.Dpi / 1130), 2);   // 相对舒适速度的倍数（log2）
+                if (arena.State == ArenaForm.Phase.Ready) { Click(); wait = now + 60; return; }
+                if (arena.State == ArenaForm.Phase.Rate) { SendKeys.Send(speed < -.8 ? "1" : speed > .8 ? "3" : "2"); wait = now + 700; return; }
+                if (arena.State != ArenaForm.Phase.Run) return;
+                double g = arena.Gain, ex = arena.TX - arena.X, ey = arena.TY - arena.Y, e = Math.Sqrt(ex * ex + ey * ey);
+                if (tx != arena.TX) { tx = arena.TX; stage = 0; dur = 0; wait = now + 150 + rnd.Next(60); return; }
+                if (dur == 0)
+                {
+                    if (e < arena.TSize * .38) { Click(); wait = now + 40; return; }
+                    // 本段移动瞄准的比例：大幅移动略欠，快速档容易冲过头；慢速档的长距离要分两次
+                    double full = mode == TestMode.Fps ? 45 : arena.ClientSize.Width * .7, hand = e / full * Math.Pow(2, -speed);
+                    double aim = stage > 0 ? 1 + (rnd.NextDouble() - .5) * .3 : hand > .95 ? .55 : .96 + .07 * speed + .05 * Gauss(rnd);
+                    double side = stage > 0 ? 0 : .03 * Gauss(rnd);
+                    gx = ex * aim - ey * side; gy = ey * aim + ex * side; px = py = 0; t0 = now;
+                    dur = stage > 0 ? 130 + 40 * rnd.NextDouble() : 230 + 260 * Math.Min(1.4, hand); stage++;
+                }
+                double u = Math.Min(1, (now - t0) / dur), m = u * u * u * (10 - 15 * u + 6 * u * u);
+                fx += (gx * m - px) / g; fy += (gy * m - py) / g * (mode == TestMode.Fps ? -1 : 1); px = gx * m; py = gy * m;
+                int dx = (int)Math.Round(fx), dy = (int)Math.Round(fy); fx -= dx; fy -= dy;
+                if (dx != 0 || dy != 0) Send(dx, dy, 1);
+                if (u >= 1) { bool clutch = Math.Sqrt((arena.TX - arena.X) * (arena.TX - arena.X) + (arena.TY - arena.Y) * (arena.TY - arena.Y)) > e * .3; dur = 0; wait = now + (clutch ? 190 : 45); }
+            };
+            t.Start();
+        }
+        /// <summary>核对发出的计数与 Raw Input 收到的是否一致，分别在加速开和关时测。</summary>
+        static void Counts(MainForm main)
+        {
+            int got = 0, n = 0; string log = "";
+            main.Mouse.Input += e => got += e.Dx;
+            var t = new Timer { Interval = 60 };
+            t.Tick += delegate
+            {
+                if (n == 0) Native.PointerAccel = new[] { 6, 10, 1 };
+                if (n == 45) { log += "加速开：发出 800，收到 " + got + "\n"; got = 0; Native.PointerAccel = new[] { 0, 0, 0 }; }
+                if (n == 95) { t.Stop(); System.IO.File.WriteAllText("counts.txt", log + "加速关：发出 800，收到 " + got + "\n"); }
+                if (n % 50 < 40) Send(n % 2 == 0 ? 20 : 20, 0, 1);
+                n++;
+            };
+            t.Start();
+        }
+        static double Gauss(Random r) { return Stats.Gauss(r); }
 
         static void Daily(MainForm main)
         {

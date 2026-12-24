@@ -99,7 +99,7 @@ namespace DpiFinder
                     {
                         double a = rnd.NextDouble() * 2 * Math.PI, nx = x + combos[i].Distance * Math.Cos(a), ny = y + combos[i].Distance * Math.Sin(a);
                         ok = mode == TestMode.Desktop
-                            ? nx > Margin_ && nx < ClientSize.Width - Margin_ && ny > Margin_ && ny < ClientSize.Height - Margin_
+                            ? nx > Margin_ * Unit && nx < ClientSize.Width - Margin_ * Unit && ny > 2 * Margin_ * Unit && ny < ClientSize.Height - Margin_ * Unit   // 顶部留给进度条
                             : Math.Abs(ny) <= 12;
                         if (ok) { targets[i] = new Target { X = nx, Y = ny, Size = combos[i].Size }; x = nx; y = ny; }
                     }

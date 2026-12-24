@@ -226,13 +226,13 @@ namespace DpiFinder
             using (var tick = new Pen(Ui.OnDeepDim, 1.4f * s)) using (var minor = new Pen(Color.FromArgb(0x52, 0x78, 0x6C), 1.2f * s))
             using (var dark = new Pen(Color.FromArgb(0x23, 0x80, 0x62), 1.2f * s))
             {
-                for (double v = 100; v <= Math.Pow(2, b); v += v < 1000 ? 50 : v < 3000 ? 100 : 500)
+                for (double v = 100; v <= Math.Pow(2, b); v += v < 1000 ? 50 : v < 3200 ? 100 : 400)
                 {
                     float x = X(v); if (x < r.Left - 1) continue;
                     bool major = v == 200 || v == 400 || v == 800 || v == 1600 || v == 3200 || v == 6400;
                     bool inBand = high > 0 && v >= low && v <= high;
                     g.DrawLine(inBand ? dark : major ? tick : minor, x, baseY, x, baseY - (major ? 16 : 8) * s);
-                    if (major || v == 6500) Ui.Draw(g, v.ToString("0"), Ui.Num(13 * s), Ui.OnDeepDim, x, baseY + 6 * s, 0, 0);
+                    if (major) Ui.Draw(g, v.ToString("0"), Ui.Num(13 * s), Ui.OnDeepDim, x, baseY + 6 * s, 0, 0);
                 }
                 g.DrawLine(tick, r.Left, baseY, r.Right, baseY);
             }
