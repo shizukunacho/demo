@@ -39,7 +39,7 @@ namespace DpiFinder
                 if (avg(l, x => x.Stall) > avg(mid, x => x.Stall) + .05) why.Add(string.Format("中途停顿 {0}，建议档只有 {1}", Pct(avg(l, x => x.Stall)), Pct(avg(mid, x => x.Stall))));
                 if (avg(l, x => x.Overshoot) > avg(mid, x => x.Overshoot) + .05) why.Add(string.Format("冲过头 {0}，建议档 {1}", Pct(avg(l, x => x.Overshoot)), Pct(avg(mid, x => x.Overshoot))));
                 if (avg(l, x => x.Corrections) > avg(mid, x => x.Corrections) + .2) why.Add(string.Format("每次修正 {0:0.0} 次，建议档 {1:0.0} 次", avg(l, x => x.Corrections), avg(mid, x => x.Corrections)));
-                v.Notes.Add(string.Format("{0}（{1}）：估计比最快档慢 {2}。{3}", i == 0 ? "最慢档" : "最快档", name(l), Pct(Math.Max(0, d.Slower[i])),
+                v.Notes.Add(string.Format("{0}：用时{1}。{2}", name(l), d.Slower[i] < .01 ? "和最好的一档几乎一样" : "比最好的一档多约 " + Pct(d.Slower[i]),
                     why.Count > 0 ? "轨迹显示" + string.Join("；", why) + "。" : "轨迹没有明显差别。"));
             }
             if (d.Outside) v.Notes.Insert(0, isDpi || !Fps.AtLimit(d)
@@ -137,12 +137,12 @@ namespace DpiFinder
         {
             float s = DeviceDpi / 96f, x = 40 * s, w = width - 80 * s, y = 32 * s; var d = v.D;
             y += Ui.Draw(g, d.Outside ? "你可能适合更" + (d.Faster ? "快" : "慢") + "的速度" : d.Lo == d.Hi && d.RangeHigh / d.RangeLow < 1.05 ? Rough(d.Best) + " 最适合你" : (v.IsDpi ? Rough(d.RangeLow) + " 到 " + Rough(d.RangeHigh) : Rough(d.RangeHigh) + " 到 " + Rough(d.RangeLow)) + " 都适合你", Ui.Text(28 * s, true), Ui.Ink, x, y) + 6 * s;
-            y += Ui.Draw(g, d.Outside ? "测过的速度里，" + Rough(d.Best) + " 附近最快。"
-                : string.Format("建议从 {0} 开始，有 {1:0}% 的把握，它与你的最快速度相差不到 5%。", Rough(d.Best), Math.Min(99, d.Confidence * 100)), Ui.Text(15 * s), Ui.Dim, x, y, w) + 16 * s;
+            y += Ui.Draw(g, d.Outside ? "测过的速度里，" + Rough(d.Best) + " 附近用时最短。"
+                : string.Format("建议从 {0} 开始，有 {1:0}% 的把握，用时与你的最好水平相差不到 5%。", Rough(d.Best), Math.Min(99, d.Confidence * 100)), Ui.Text(15 * s), Ui.Dim, x, y, w) + 16 * s;
             foreach (var n in v.Notes) y += Ui.Draw(g, n, Ui.Text(14 * s), Ui.Ink, x, y, w) + 8 * s;
 
             y += 22 * s;
-            y += Ui.Draw(g, "每档比最快速度慢多少", Ui.Text(17 * s, true), Ui.Ink, x, y);
+            y += Ui.Draw(g, "每档的用时比最好的一档多多少", Ui.Text(17 * s, true), Ui.Ink, x, y);
             y += Ui.Draw(g, "点是估计值，竖线是 80% 可能的范围", Ui.Text(13 * s), Ui.Dim, x, y) + 12 * s;
             plot = new RectangleF(x + 44 * s, y + 24 * s, w - 56 * s, 210 * s);
             if (paint) Curve(g, s);
@@ -190,7 +190,7 @@ namespace DpiFinder
                 for (double q = 0; q <= hi + 1e-9; q += step)
                 {
                     g.DrawLine(grid, r.Left, py(q), r.Right, py(q));
-                    Ui.Draw(g, q < 1e-9 ? "最快" : (q * 100).ToString("0") + "%", f, Ui.Dim, r.Left - 8 * s, py(q) - 9 * s, 0, 1);
+                    Ui.Draw(g, q < 1e-9 ? "最好" : "+" + (q * 100).ToString("0") + "%", f, Ui.Dim, r.Left - 8 * s, py(q) - 9 * s, 0, 1);
                 }
                 var pts = d.Levels.Select((l, i) => new PointF(PX(l), py(d.Slower[i]))).ToArray();
                 g.DrawLines(pen, pts);
@@ -241,7 +241,7 @@ namespace DpiFinder
             if (near == hover) return;
             hover = near; Invalidate();
             if (near < 0) { tip.Hide(this); return; }
-            tip.Show(string.Format("{0}\n约慢 {1:0.0}%（{2:0}% 到 {3:0}%）\n与最快速度相差不到 5% 的可能性：{4:0}%", v.Name(d.Levels[near]), d.Slower[near] * 100, d.SlowerLow[near] * 100, d.SlowerHigh[near] * 100, d.Prob[near] * 100),
+            tip.Show(string.Format("{0}\n用时约多 {1:0.0}%（{2:0}% 到 {3:0}%）\n与最好水平相差不到 5% 的可能性：{4:0}%", v.Name(d.Levels[near]), d.Slower[near] * 100, d.SlowerLow[near] * 100, d.SlowerHigh[near] * 100, d.Prob[near] * 100),
                 this, (int)(PX(d.Levels[near]) + 14 * s), (int)(plot.Top + 10 * s));
         }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hover = -1; tip.Hide(this); Invalidate(); }

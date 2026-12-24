@@ -16,7 +16,7 @@ namespace DpiFinder
     public sealed class Decision
     {
         public double[] Levels;
-        public double[] Slower;           // 比最快档慢多少（0.08 = 8%）
+        public double[] Slower;           // 用时比最好的一档多多少（0.08 = 8%）
         public double[] SlowerLow, SlowerHigh; // 80% 区间
         public double[] Prob;             // 与最佳速度相差不到 5% 的概率
         public int Lo, Hi;                // 合适区间的首末档
