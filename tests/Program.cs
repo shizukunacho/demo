@@ -154,7 +154,7 @@ static class Program
         var o = new List<BlockRecord>(); double day = .05 * Stats.Gauss(r), last = levels[2]; var order = levels; int nth = 0;
         for (int k = 0; k < ShortTest.Rounds; k++)
         {
-            if (odd != "") order = k == 1 ? order.Reverse().ToArray() : levels.OrderBy(_ => r.Next()).ToArray();      // 与程序相同的顺序
+            if (odd != "") order = k == 1 ? Enumerable.Reverse(order).ToArray() : levels.OrderBy(_ => r.Next()).ToArray();      // 与程序相同的顺序
             foreach (var v in order)
             {
                 double block = 6.2 + loss(v) + day - .04 * Math.Log(1 + number * 3 + k) + blockSd * (odd == "偶尔整组失常" ? Heavy(r) : Stats.Gauss(r)), spread = trialSd;

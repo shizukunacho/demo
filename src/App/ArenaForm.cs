@@ -60,7 +60,7 @@ namespace DpiFinder
             for (int r = 0; r < ShortTest.Rounds; r++)
             {
                 // 第二轮与第一轮顺序相反，抵消顺序影响
-                if (r == 1) order = order.Reverse().ToArray(); else if (r > 1) order = Shuffle(levels);
+                if (r == 1) order = Enumerable.Reverse(order).ToArray(); else if (r > 1) order = Shuffle(levels);
                 string id = Guid.NewGuid().ToString("N").Substring(0, 8);
                 blocks.AddRange(order.Select(l => new Block { Level = l, Round = id }));
             }
