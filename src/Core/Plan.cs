@@ -149,7 +149,7 @@ namespace DpiFinder
         public const int MaxDays = 21;
         // 只比较三档，最佳点可能落在两档之间，把握会略偏高，所以门槛比短测试高一点
         public const double Reliable = 0.96;
-        public const int Periods = 2;       // 一天最多测两档：同一天内比较，当天状态的好坏会抵消
+        public const int Periods = 3;       // 一天最多测三段：同一天内比较，当天状态的好坏会抵消
         public const int SwitchMoves = 100; // 一段至少有这么多有效移动，才会在休息后换到下一档
 
         /// <summary>在建议值两侧各取一档，最多三档。</summary>
@@ -197,13 +197,13 @@ namespace DpiFinder
         /// <summary>有有效数据的天数。</summary>
         public static int Dates(IEnumerable<DayRecord> days) { return days.Where(d => d.Valid).Select(d => d.Date).Distinct().Count(); }
 
-        /// <summary>取下一段的档位。每个区组包含所有档各一次、顺序随机；明显较差的档不再安排。avoid 是当天刚用过的档。</summary>
-        public static int Next(Store s, Random rnd, int avoid = 0)
+        /// <summary>取下一段的档位。每个区组包含所有档各一次、顺序随机；明显较差的档不再安排。used 是当天已经用过的档，尽量不重复。</summary>
+        public static int Next(Store s, Random rnd, params int[] used)
         {
             var m = s.Monitor;
-            if (m.Queue.Count == 1 && m.Queue[0] == avoid) { int put = m.Queue[0]; m.Queue.Clear(); Fill(s, rnd); m.Queue.Add(put); }
-            if (m.Queue.Count == 0) Fill(s, rnd);
-            int at = m.Queue.FindIndex(a => a != avoid); if (at < 0) at = 0;
+            if (m.Queue.All(used.Contains)) { var rest = m.Queue; Fill(s, rnd); m.Queue.AddRange(rest); }
+            int at = m.Queue.FindIndex(a => !used.Contains(a));
+            if (at < 0) at = m.Queue.FindIndex(a => a != used.Last());      // 只剩两档时，至少不和上一段相同
             int next = m.Queue[at];
             m.Queue.RemoveAt(at);
             return next;

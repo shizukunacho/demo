@@ -140,7 +140,7 @@ const days = [[1, 0], [2, 1], [0, 2], [1, 2], [0, 1]];      // 每天两档
 function daily(t) {
   fill(C.field);
   line(t, 33.1, 37, "想更有把握，就让它陪你用一到三周。", 130, 220, zh(80), C.ink);
-  line(t, 33.6, 37, "每天随机换一两档速度，用你的真实操作来验证。", 130, 310, zh(42, 400), C.dim);
+  line(t, 33.6, 37, "每天随机换几档速度，用你的真实操作来验证。", 130, 310, zh(42, 400), C.dim);
   days.forEach((pair, i) => pair.forEach((d, k) => {
     const n = 2 * i + k, u = back(p(t, 33.9 + n * .13, 34.35 + n * .13)), h = [190, 270, 350][d], x = 130 + i * 342 + k * 146;
     box(x, 820 - h * u, 134, Math.max(1, h * u), 16, [C.mint, C.accent, C.deep][d]);

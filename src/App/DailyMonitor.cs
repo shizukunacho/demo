@@ -6,8 +6,8 @@ using System.Windows.Forms;
 namespace DpiFinder
 {
     /// <summary>
-    /// 日常监测：每天随机安排一到两档指针速度，统计每次点击前的移动。
-    /// 第二档等用户休息回来再换，不打断操作。同一天内比较，当天状态的好坏会抵消。
+    /// 日常监测：每天随机安排一到三档指针速度，统计每次点击前的移动。
+    /// 后面的档等用户休息回来再换，不打断操作。同一天内比较，当天状态的好坏会抵消。
     /// 只保存每段的累计值；轨迹算完就丢弃，不记录位置、窗口或键盘。
     /// </summary>
     sealed class DailyMonitor : IDisposable
@@ -134,7 +134,7 @@ namespace DpiFinder
             }
             else if ((rested || RawMouse.Now - lastMove > BreakMs) && day.N >= DailyPlan.SwitchMoves && store.Days.Count(d => d.Date == Today) < DailyPlan.Periods)
             {
-                int speed = DailyPlan.Next(store, rnd, day.Speed);
+                int speed = DailyPlan.Next(store, rnd, store.Days.Where(d => d.Date == Today).Select(d => d.Speed).ToArray());
                 day = new DayRecord { Date = Today, Speed = speed, Level = store.Dpi * Units.Multiplier(speed) };
                 store.Days.Add(day); store.Save();
                 Apply(speed);

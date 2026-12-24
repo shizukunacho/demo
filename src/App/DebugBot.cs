@@ -199,7 +199,7 @@ namespace DpiFinder
                 if (pause-- > 0) return;
                 if (goal.IsEmpty) goal = new Point(rnd.Next(60, 940), rnd.Next(60, 640));
                 var c = Cursor.Position; double ex = goal.X - c.X, ey = goal.Y - c.Y;
-                if (Math.Abs(ex) < 4 && Math.Abs(ey) < 4) { Click(); goal = Point.Empty; pause = ++n % 200 == 0 ? 600 : 5; if (n == 300) { t.Stop(); pad.Close(); main.Store.Save(); } return; }
+                if (Math.Abs(ex) < 4 && Math.Abs(ey) < 4) { Click(); goal = Point.Empty; pause = ++n % 200 == 0 ? 600 : 5; if (n == 390) { t.Stop(); pad.Close(); main.Store.Save(); } return; }
                 Func<double, int> s = v => (int)(Math.Sign(v) * Math.Max(Math.Abs(v) < 1 ? 0 : 1, Math.Min(80, Math.Abs(v) * .4)));
                 Send(s(ex), s(ey), 1);
             };
