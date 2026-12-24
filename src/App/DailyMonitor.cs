@@ -25,7 +25,9 @@ namespace DpiFinder
         readonly Random rnd = new Random();
         readonly List<Sample> buffer = new List<Sample>();
         Action pendingClick; double downAt; Native.POINT downPos;
-        double lastMove; bool applied, rested; int unsaved, others;     // others：其他鼠标的点击次数；rested：刚休息完，还没换档
+        double lastMove; bool on, rested; int unsaved, others;     // others：其他鼠标的点击次数；rested：刚休息完，还没换档
+        /// <summary>监测的速度正在生效。只有这时才接收鼠标消息，暂停期间不占用任何资源。</summary>
+        bool Applied { get { return on; } set { if (value == on) return; on = value; if (on) mouse.Input += OnRaw; else mouse.Input -= OnRaw; } }
         string manualDay;                 // 用户当天手动改过速度，当天不再干预
 
         public event Action<string> Notify;
@@ -63,7 +65,6 @@ namespace DpiFinder
         public void Attach()
         {
             if (!Running) return;
-            mouse.Input -= OnRaw; mouse.Input += OnRaw;
             lastMove = RawMouse.Now; rested = false;
             timer.Start();
             Tick();
@@ -77,8 +78,8 @@ namespace DpiFinder
 
         void Detach()
         {
-            mouse.Input -= OnRaw; timer.Stop(); buffer.Clear(); pendingClick = null;
-            Restore(); store.Save();
+            timer.Stop(); buffer.Clear(); pendingClick = null;
+            Restore(); Applied = false; store.Save();
             Status = null; Raise();
         }
 
@@ -91,7 +92,7 @@ namespace DpiFinder
             }
             if (Native.AccelOn) Native.PointerAccel = new[] { 0, 0, 0 };
             Native.PointerSpeed = speed;
-            applied = true;
+            Applied = true;
         }
 
         void Restore()
@@ -99,7 +100,7 @@ namespace DpiFinder
             if (store.Original == null) return;
             Native.PointerSpeed = store.Original.Speed;
             Native.PointerAccel = store.Original.Accel;
-            store.Original = null; applied = false;
+            store.Original = null; Applied = false;
             store.Save();
         }
 
@@ -110,25 +111,25 @@ namespace DpiFinder
         {
             if (Suspended || Native.FullscreenAppActive())
             {
-                if (applied) { Restore(); buffer.Clear(); pendingClick = null; }
+                if (Applied) { Restore(); buffer.Clear(); pendingClick = null; }
                 SetStatus("已自动暂停（全屏程序或测试运行中）");
                 return;
             }
             if (manualDay == Today) { SetStatus("你今天手动改过鼠标设置，明天再继续"); return; }
             var day = Day;
-            if (applied && day != null && (Native.PointerSpeed != day.Speed || Native.AccelOn))
+            if (Applied && day != null && (Native.PointerSpeed != day.Speed || Native.AccelOn))
             {
                 // 尊重用户的手动改动，另一项恢复原样，今天不再记录
                 if (Native.PointerSpeed == day.Speed) Native.PointerSpeed = store.Original.Speed;
                 else if (!Native.AccelOn) Native.PointerAccel = store.Original.Accel;
-                store.Original = null; applied = false; manualDay = Today; buffer.Clear(); store.Save();
+                store.Original = null; Applied = false; manualDay = Today; buffer.Clear(); store.Save();
                 Say("检测到你改了鼠标设置，今天不再记录，明天继续。");
                 return;
             }
             if (day == null)
             {
                 // 只在鼠标空闲时换速度，不打断正在进行的操作
-                if (applied && RawMouse.Now - lastMove < 30000) return;
+                if (Applied && RawMouse.Now - lastMove < 30000) return;
                 if (Conclude()) return;
                 var last = store.Days.LastOrDefault();
                 bool repeat = last != null && !last.Valid;      // 昨天数据太少，同一档重来
@@ -147,7 +148,7 @@ namespace DpiFinder
                 Apply(speed);
                 Say("趁你休息，换了另一档指针速度，照常使用就行。");
             }
-            else if (!applied) Apply(day.Speed);
+            else if (!Applied) Apply(day.Speed);
             rested = false;
             if (unsaved >= 20) { unsaved = 0; store.Save(); }
             var today = store.Days.Where(d => d.Date == Today).ToList(); bool more = today.Count < DailyPlan.Periods;
@@ -169,7 +170,7 @@ namespace DpiFinder
 
         void OnRaw(MouseEventRaw e)
         {
-            if (!applied || e.Absolute) return;
+            if (!Applied || e.Absolute) return;
             if (store.MouseId != "" && mouse.DeviceId(e.Device) != store.MouseId) { if (e.LeftDown) others++; return; }   // 忽略触控板和其他鼠标
             Native.POINT p; Native.GetCursorPos(out p);
             if (e.Dx != 0 || e.Dy != 0)
@@ -212,6 +213,6 @@ namespace DpiFinder
         void Raise() { var h = Changed; if (h != null) h(); }
 
         /// <summary>退出程序：恢复设置，但下次启动时继续监测。</summary>
-        public void Dispose() { mouse.Input -= OnRaw; timer.Dispose(); Restore(); store.Save(); }
+        public void Dispose() { timer.Dispose(); Restore(); Applied = false; store.Save(); }
     }
 }

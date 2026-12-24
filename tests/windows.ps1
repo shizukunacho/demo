@@ -155,7 +155,12 @@ if ($n.Count -eq 10) {
   Check ($n[4] -le $n[0] + 20 -and $n[5] -le $n[1] + 5 -and $n[6] -le $n[2] + 5 -and $n[7] -le $n[3] + 500) "100000 background checks: handles $($n[0]) to $($n[4]) (peak $($n[8])), GDI $($n[1]) to $($n[5]), windows $($n[2]) to $($n[6]), memory $($n[3]) to $($n[7]) KB, $($n[9]) ms each"
   $p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $p.Refresh(); $idle = ($p.TotalProcessorTime.TotalMilliseconds - $a) / 100
   $p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds; $sent = [Spi]::Flood(5000); $p.Refresh(); $busy = ($p.TotalProcessorTime.TotalMilliseconds - $a) / 50
-  Check ($idle -lt 1 -and $busy -lt 25) ("monitoring in the background: {0:0.0}% of one core when idle, {1:0.0}% while an 8000 Hz mouse moves ({2} events in 5 s)" -f $idle, $busy, $sent)
+  Check ($idle -lt 1 -and $busy -lt 15) ("monitoring in the background: {0:0.0}% of one core when idle, {1:0.0}% while an 8000 Hz mouse moves ({2} events in 5 s)" -f $idle, $busy, $sent)
+  # 全屏游戏运行时：恢复原速度，并且完全不占 CPU；退出游戏后接着监测
+  $arm = [Spi]::Speed(); $g = Start-Process powershell '-NoProfile -ExecutionPolicy Bypass -File game.ps1' -PassThru -WindowStyle Hidden; Start-Sleep 5; [Spi]::Click(); Start-Sleep 4
+  $inGame = [Spi]::Speed(); $p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds; $sent = [Spi]::Flood(5000); $p.Refresh(); $busy = ($p.TotalProcessorTime.TotalMilliseconds - $a) / 50
+  End $g; Start-Sleep 5
+  Check ($arm -ne 9 -and $inGame -eq 9 -and [Spi]::Speed() -eq $arm -and $busy -lt 1) ("full-screen game: speed $arm back to $inGame, then $([Spi]::Speed()) after the game; {0:0.0}% of one core while an 8000 Hz mouse moves ({1} events in 5 s)" -f $busy, $sent)
 } else { Check $false "background checks finished: $c" }
 End $p; [Spi]::SetSpeed(9)
 

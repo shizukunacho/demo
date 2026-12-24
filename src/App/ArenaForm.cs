@@ -131,12 +131,12 @@ namespace DpiFinder
             if (mode == TestMode.Desktop) { X = ClientSize.Width / 2.0; Y = ClientSize.Height / 2.0; }
             Cursor.Hide();
             Hold();
-            mouse.Input += OnRaw; mouse.Done += OnBatch;
+            mouse.Gentle = false; mouse.Input += OnRaw; mouse.Done += OnBatch;
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            mouse.Input -= OnRaw; mouse.Done -= OnBatch;
+            mouse.Input -= OnRaw; mouse.Done -= OnBatch; mouse.Gentle = true;
             Cursor.Clip = Rectangle.Empty;
             Cursor.Show();
             if (devices.Count > 0) MouseId = mouse.DeviceId(devices.OrderByDescending(d => d.Value).First().Key);

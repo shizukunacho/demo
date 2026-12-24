@@ -18,6 +18,10 @@ namespace DpiFinder
         [DllImport("user32.dll")] public static extern uint GetRawInputData(IntPtr h, uint cmd, IntPtr data, ref uint size, uint header);
         [DllImport("user32.dll")] public static extern uint GetRawInputBuffer(IntPtr data, ref uint size, uint header);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetRawInputDeviceInfoW")] public static extern uint GetRawInputDeviceInfo(IntPtr dev, uint cmd, StringBuilder data, ref uint size);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateWaitableTimerExW")] public static extern IntPtr CreateWaitableTimerEx(IntPtr security, string name, uint flags, uint access);
+        [DllImport("kernel32.dll")] public static extern bool SetWaitableTimer(IntPtr h, ref long due, int period, IntPtr done, IntPtr arg, bool resume);
+        [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr h, uint ms);
+        [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
         [DllImport("imm32.dll")] public static extern IntPtr ImmAssociateContext(IntPtr window, IntPtr context);
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -96,7 +100,16 @@ namespace DpiFinder
     /// </summary>
     sealed class RawMouse : NativeWindow, IDisposable
     {
-        public event Action<MouseEventRaw> Input;
+        Action<MouseEventRaw> input;
+        /// <summary>有人订阅时才向系统登记，没有时（例如全屏游戏中）不收任何鼠标消息，零开销。</summary>
+        public event Action<MouseEventRaw> Input
+        {
+            add { if (input == null) Register(0x100, Handle); input += value; }      // RIDEV_INPUTSINK：窗口不在前台时也接收
+            remove { bool had = input != null; input -= value; if (had && input == null) Register(1, IntPtr.Zero); }
+        }
+        /// <summary>省电模式：攒 4 毫秒再一起读，免得高回报率鼠标每秒唤醒程序几千次。正式测试时关闭，保证画面及时。</summary>
+        public bool Gentle = true;
+        readonly IntPtr rest = Native.CreateWaitableTimerEx(IntPtr.Zero, null, 2, 0x1F0003);      // 2：高精度计时
 #if DEBUG
         internal static bool Single;      // 对照用：一条消息只读一个事件
 #endif
@@ -112,7 +125,6 @@ namespace DpiFinder
         public RawMouse()
         {
             CreateHandle(new CreateParams { Caption = "DpiFinderInput" });
-            Register(0x100, Handle);   // RIDEV_INPUTSINK：窗口不在前台时也接收
         }
 
         static void Register(uint flags, IntPtr target)
@@ -147,7 +159,9 @@ namespace DpiFinder
                 {
                     // 高回报率鼠标每秒有几千个事件，逐条走消息循环开销太大，所以把已经排队的一次读完。
                     // 限时 4 毫秒，留时间给重绘和键盘
-                    reading = true; double start = Now;
+                    reading = true;
+                    if (Gentle) Rest();
+                    double start = Now;
 #if DEBUG
                     if (Single) start = double.NegativeInfinity;
 #endif
@@ -158,6 +172,13 @@ namespace DpiFinder
                 }
             }
             base.WndProc(ref m);
+        }
+
+        void Rest()
+        {
+            long due = -40000;      // 单位 100 纳秒，负数表示从现在算起
+            if (rest == IntPtr.Zero || !Native.SetWaitableTimer(rest, ref due, 0, IntPtr.Zero, IntPtr.Zero, false)) System.Threading.Thread.Sleep(1);
+            else Native.WaitForSingleObject(rest, 20);
         }
 
         bool ReadQueued()
@@ -175,7 +196,7 @@ namespace DpiFinder
 
         void Raise(IntPtr p)
         {
-            var h = Input;
+            var h = input;
             if (h == null || Marshal.ReadInt32(p) != 0) return;
             int o = (int)HeaderSize;
             h(new MouseEventRaw
@@ -189,6 +210,6 @@ namespace DpiFinder
             });
         }
 
-        public void Dispose() { Register(1, IntPtr.Zero); DestroyHandle(); Marshal.FreeHGlobal(one); Marshal.FreeHGlobal(buffer); }
+        public void Dispose() { input = null; Register(1, IntPtr.Zero); DestroyHandle(); Native.CloseHandle(rest); Marshal.FreeHGlobal(one); Marshal.FreeHGlobal(buffer); }
     }
 }
