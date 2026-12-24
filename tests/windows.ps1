@@ -45,7 +45,7 @@ Add-Type 'using System.Runtime.InteropServices; public static class Spi {
     ConvertStringSidToSid("S-1-16-8192", out l.Sid); SetTokenInformation(d, 25, ref l, Marshal.SizeOf(typeof(Label)) + 12);
     if (!CreateProcessWithTokenW(d, 0, null, new System.Text.StringBuilder(cmd), 0, System.IntPtr.Zero, dir, ref s, new System.IntPtr[4])) throw new System.ComponentModel.Win32Exception(); }
   public static void SetAccel(int a, int b, int c) { Arr(4, 0, new[] { a, b, c }, 0); }
-  public static void AccelLikeSettings(int a, int b, int c) { Arr(4, 0, new[] { a, b, c }, 2); }      // 像 Windows 设置那样通知各个程序
+  public static void AccelLikeSettings(int a, int b, int c) { Arr(4, 0, new[] { a, b, c }, 3); }      // 像 Windows 设置那样保存并通知各个程序
   public static string Accel() { var v = new int[3]; Arr(3, 0, v, 0); return string.Join(",", v); } }'
 $debug = Resolve-Path src/bin/Debug/net48/DpiFinder.exe
 $release = Resolve-Path src/bin/Release/net48/DpiFinder.exe
@@ -220,6 +220,7 @@ $on = Orange 'warn-on'; $off = Orange 'warn-off'
 Check ($on -gt 50 -and $off -eq 0) "acceleration warning disappears at once: $on orange pixels before, $off after"
 
 # 4c. 屏幕很小时窗口也要完整显示
+Seed (@{ Dpi = 800; Desktop = $rows } | ConvertTo-Json -Depth 5)
 Resize 800 600
 if ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width -lt 1000 -or [Spi]::Fits($PID) -match 'area (8|10)') {
   $p = Start-Process $debug '--bot details' -PassThru; Start-Sleep 6; Shot 'small'; $r = [Spi]::Fits($p.Id); End $p
