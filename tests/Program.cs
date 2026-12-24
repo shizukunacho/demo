@@ -141,23 +141,41 @@ static class Program
         return o;
     }
 
-    /// <summary>一次测试（3 轮 6 档，每组 9 次点击）。lapse：每次点击走神的概率，走神多花 0.5 到 4 秒。</summary>
-    static List<BlockRecord> Session(Random r, double[] levels, Func<double, double> loss, int number, double blockSd, double trialSd, double lapse)
+    /// <summary>随机生成一条规律：最佳速度 300 到 3000，两侧陡缓、平台宽窄都不同。</summary>
+    static Func<double, double> Anyone(Random r)
     {
-        var o = new List<BlockRecord>(); double day = .05 * Stats.Gauss(r);
+        double best = 300 * Math.Pow(10, r.NextDouble()), slow = .02 + .15 * r.NextDouble(), fast = .02 + .12 * r.NextDouble(), flat = .6 * r.NextDouble();
+        return r.Next(2) == 0 ? (v => Loss(v, best, slow, fast)) : (v => Cliff(v, best, flat, slow, fast));
+    }
+
+    /// <summary>一次测试（3 轮 6 档，每组 9 次点击）。lapse：每次点击走神的概率，走神多花 0.5 到 4 秒。odd：与分析模型的假设不符的真人情况。</summary>
+    static List<BlockRecord> Session(Random r, double[] levels, Func<double, double> loss, int number, double blockSd, double trialSd, double lapse, string odd = "")
+    {
+        var o = new List<BlockRecord>(); double day = .05 * Stats.Gauss(r), last = levels[2]; var order = levels; int nth = 0;
         for (int k = 0; k < ShortTest.Rounds; k++)
-            foreach (var v in levels)
+        {
+            if (odd != "") order = k == 1 ? order.Reverse().ToArray() : levels.OrderBy(_ => r.Next()).ToArray();      // 与程序相同的顺序
+            foreach (var v in order)
             {
-                double block = 6.2 + loss(v) + day - .04 * Math.Log(1 + number * 3 + k) + blockSd * Stats.Gauss(r);
+                double block = 6.2 + loss(v) + day - .04 * Math.Log(1 + number * 3 + k) + blockSd * (odd == "偶尔整组失常" ? Heavy(r) : Stats.Gauss(r)), spread = trialSd;
+                if (odd == "越测越累") block += .012 * nth;
+                if (odd == "进步很快") block -= .11 * Math.Log(1 + number * 3 + nth / 6.0);
+                if (odd == "换档不适应") block += .06 * Math.Abs(Math.Log(v / last, 2));
+                if (odd == "快档更不稳") spread *= 1 + .35 * Math.Max(0, Math.Log(v / 800, 2));
+                nth++; last = v;
                 var logs = Enumerable.Range(0, 9).Select(c =>
                 {
-                    double t = Math.Exp(block + .25 * (c / 3) + .2 * (2 - c % 3) + trialSd * Stats.Gauss(r));
+                    double t = Math.Exp(block + .25 * (c / 3) + .2 * (2 - c % 3) + spread * Stats.Gauss(r));
                     return Math.Log(r.NextDouble() < lapse ? t + 500 + 3500 * r.NextDouble() : t);
                 }).ToArray();
                 o.Add(new BlockRecord { Round = number + "-" + k, Level = v, Feel = 2, LogTime = logs.Average(), Logs = logs });
             }
+        }
         return o;
     }
+
+    /// <summary>厚尾分布（自由度 3 的 t 分布，标准差为 1）：平时正常，偶尔差很多。</summary>
+    static double Heavy(Random r) { double c = 0; for (int i = 0; i < 3; i++) { double g = Stats.Gauss(r); c += g * g; } return Stats.Gauss(r) / Math.Sqrt(c); }
 
     /// <summary>同一批手部动作按不同粗细取整后，检出的平均修正次数和停顿比例。</summary>
     static (double corrections, double stalls) Coarse(double grain)
@@ -195,18 +213,18 @@ static class Program
             foreach (var (name, fps, f) in new (string, bool, Func<double, double>)[] { ("L形,偏800", false, v => Loss(v, 800, .12, .03)), ("山峰,800", false, v => Loss(v, 800, .08, .08)),
                 ("山峰,1300", false, v => Loss(v, 1300, .12, .08)), ("尖峰,1000", false, v => Cliff(v, 1000, 0, .12, .12)), ("平台加陡坡", false, v => Cliff(v, 700, .5, .3, .04)),
                 ("范围外偏快", false, v => Loss(v, 3200, .08, .08)), ("范围外偏慢", false, v => Loss(v, 283, .12, .08)), ("几乎没差别", false, v => Loss(v, 900, .01, .01)),
-                ("FPS,35cm", true, v => Loss(v, 360 / 35.0, .12, .08)), ("FPS,10cm", true, v => Loss(v, 36, .12, .08)) })
+                ("FPS,35cm", true, v => Loss(v, 360 / 35.0, .12, .08)), ("FPS,10cm", true, v => Loss(v, 36, .12, .08)), ("随机用户", false, null) })
             {
                 var res = new (bool ok, double conf, bool rel)[3, 300];
                 Parallel.For(0, 300, i =>
                 {
-                    var r = new Random(i * 7919 + 3);
+                    var r = new Random(i * 7919 + 3); var g = f ?? Anyone(r);
                     var data = new List<BlockRecord>(); Decision d = null;
                     for (int n = 0; n < 3; n++)      // 与程序相同：下一次以上次的建议为中心
                     {
-                        data.AddRange(Session(r, fps ? Fps.Levels(d) : ShortTest.DesktopLevels(d != null ? d.Best : 800), f, n, noise, .3, lapse));
+                        data.AddRange(Session(r, fps ? Fps.Levels(d) : ShortTest.DesktopLevels(d != null ? d.Best : 800), g, n, noise, .3, lapse));
                         d = ShortTest.Analyse(data);
-                        res[n, i] = (f(d.Best) <= Math.Log(1.05), d.Confidence, d.Reliable);   // 与真正的最佳速度比，不是与测过的最好一档比
+                        res[n, i] = (g(d.Best) <= Math.Log(1.05), d.Confidence, d.Reliable);   // 与真正的最佳速度比，不是与测过的最好一档比
                     }
                 });
                 for (int n = 0; n < 3; n++)
@@ -218,6 +236,21 @@ static class Program
             }
             if (noise < .06) Check(good >= .9, "发挥稳定时，测两次后每类用户都有 90% 以上得到够好的建议：最低 " + good.ToString("P1"));
         }
+        // 真人未必符合模型的假设。这些情况下建议的质量不能明显变差，更不能误判
+        Console.WriteLine("\n短测试压力检查：随机用户，发挥不稳（10%），测两次，每种 600 个\n情况\t轮数\t建议真的够好\t程序自称的把握\t判为可靠\t误判为可靠");
+        double odds = 0, usual = 1;
+        foreach (string odd in new[] { "符合假设", "越测越累", "进步很快", "偶尔整组失常", "换档不适应", "快档更不稳" })
+        {
+            var res = new (bool ok, double conf, bool rel)[600];
+            Parallel.For(0, res.Length, i =>
+            {
+                var r = new Random(i * 6151 + 11); var g = Anyone(r); var data = new List<BlockRecord>(); Decision d = null;
+                for (int n = 0; n < 2; n++) { data.AddRange(Session(r, ShortTest.DesktopLevels(d != null ? d.Best : 800), g, n, .10, .3, .02, odd)); d = ShortTest.Analyse(data); }
+                res[i] = (g(d.Best) <= Math.Log(1.05), d.Confidence, d.Reliable);
+            });
+            Report(odd, 6, res, ref odds); usual = Math.Min(usual, res.Average(z => z.ok ? 1.0 : 0));
+        }
+        Check(usual >= .9 && odds <= .02, $"疲劳、进步快、失常等情况下，测两次后建议够好的比例最低 {usual:P0}，误判最高 {odds:P1}");
         // 日间波动里有一部分是当天共有的状态，其余每段各不相同。真实比例未知，所以最后加一个最不利的假设：毫无共享，也常常没机会换档
         double severe = 0, hard = 0;
         foreach (var (noise, shared, chance, moves) in new[] { (.05, .5, .8, 360), (.10, .5, .8, 360), (.10, .5, .8, 1000), (.10, 0, .6, 360) })
