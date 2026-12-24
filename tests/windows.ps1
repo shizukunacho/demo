@@ -57,7 +57,7 @@ foreach ($m in 'desktop', 'fps') {
 # 不同画面大小的绘制耗时。虚拟机的屏幕调不到 4K，所以在内存里画
 $p = Start-Process $debug '--bot bench' -PassThru
 for ($t = 0; $t -lt 60 -and !(Test-Path bench.txt); $t += 2) { Start-Sleep 2 }
-Note "paint time per frame:`n$(if (Test-Path bench.txt) { Get-Content bench.txt -Raw } else { 'not finished in time' })"
+if (Test-Path bench.txt) { Get-Content bench.txt | ForEach-Object { Note "paint $_" } } else { Check $false 'paint timing finished' }
 End $p
 
 # 3. 日常监测：换速度、记录移动、崩溃后恢复
