@@ -16,6 +16,7 @@ namespace DpiFinder
 
         [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] d, uint n, uint size);
         [DllImport("user32.dll")] public static extern uint GetRawInputData(IntPtr h, uint cmd, IntPtr data, ref uint size, uint header);
+        [DllImport("user32.dll")] public static extern uint GetRawInputBuffer(IntPtr data, ref uint size, uint header);
         [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetRawInputDeviceInfoW")] public static extern uint GetRawInputDeviceInfo(IntPtr dev, uint cmd, StringBuilder data, ref uint size);
         [DllImport("imm32.dll")] public static extern IntPtr ImmAssociateContext(IntPtr window, IntPtr context);
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
@@ -96,9 +97,12 @@ namespace DpiFinder
     sealed class RawMouse : NativeWindow, IDisposable
     {
         public event Action<MouseEventRaw> Input;
+        /// <summary>一批事件处理完，适合在这时更新画面。</summary>
+        public event Action Done;
         static readonly Stopwatch Clock = Stopwatch.StartNew();
         static readonly uint HeaderSize = (uint)(8 + 2 * IntPtr.Size);
-        readonly IntPtr buffer = Marshal.AllocHGlobal(256);
+        const int BufferSize = 16384;
+        readonly IntPtr one = Marshal.AllocHGlobal(256), buffer = Marshal.AllocHGlobal(BufferSize); bool reading;
         readonly Dictionary<IntPtr, string> names = new Dictionary<IntPtr, string>();
         public static double Now { get { return Clock.Elapsed.TotalMilliseconds; } }
 
@@ -134,26 +138,51 @@ namespace DpiFinder
             if (m.Msg == 0xFF)
             {
                 uint size = 256;
-                uint got = Native.GetRawInputData(m.LParam, 0x10000003, buffer, ref size, HeaderSize);
-                if (got != uint.MaxValue && Marshal.ReadInt32(buffer) == 0)
+                uint got = Native.GetRawInputData(m.LParam, 0x10000003, one, ref size, HeaderSize);
+                if (got != uint.MaxValue) Raise(one);
+                if (!reading)
                 {
-                    int o = (int)HeaderSize;
-                    var e = new MouseEventRaw
-                    {
-                        Time = Now,
-                        Device = Marshal.ReadIntPtr(buffer, 8),
-                        Absolute = (Marshal.ReadInt16(buffer, o) & 1) != 0,
-                        Buttons = (ushort)Marshal.ReadInt16(buffer, o + 4),
-                        Dx = Marshal.ReadInt32(buffer, o + 12),
-                        Dy = Marshal.ReadInt32(buffer, o + 16),
-                    };
-                    var h = Input;
-                    if (h != null) h(e);
+                    // 高回报率鼠标每秒有几千个事件，逐条走消息循环开销太大，所以把已经排队的一次读完。
+                    // 限时 4 毫秒，留时间给重绘和键盘
+                    reading = true; double start = Now;
+                    try { while (Now - start < 4 && ReadQueued()) { } }
+                    finally { reading = false; }
+                    var h = Done;
+                    if (h != null) h();
                 }
             }
             base.WndProc(ref m);
         }
 
-        public void Dispose() { Register(1, IntPtr.Zero); DestroyHandle(); Marshal.FreeHGlobal(buffer); }
+        bool ReadQueued()
+        {
+            uint size = BufferSize, n = Native.GetRawInputBuffer(buffer, ref size, HeaderSize);
+            if (n == uint.MaxValue) return false;
+            IntPtr p = buffer;
+            for (uint k = 0; k < n; k++)
+            {
+                Raise(p);
+                p += (Marshal.ReadInt32(p, 4) + IntPtr.Size - 1) & -IntPtr.Size;      // 每条按指针大小对齐
+            }
+            return n > 0;
+        }
+
+        void Raise(IntPtr p)
+        {
+            var h = Input;
+            if (h == null || Marshal.ReadInt32(p) != 0) return;
+            int o = (int)HeaderSize;
+            h(new MouseEventRaw
+            {
+                Time = Now,
+                Device = Marshal.ReadIntPtr(p, 8),
+                Absolute = (Marshal.ReadInt16(p, o) & 1) != 0,
+                Buttons = (ushort)Marshal.ReadInt16(p, o + 4),
+                Dx = Marshal.ReadInt32(p, o + 12),
+                Dy = Marshal.ReadInt32(p, o + 16),
+            });
+        }
+
+        public void Dispose() { Register(1, IntPtr.Zero); DestroyHandle(); Marshal.FreeHGlobal(one); Marshal.FreeHGlobal(buffer); }
     }
 }

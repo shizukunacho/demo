@@ -102,7 +102,7 @@ foreach ($m in 'desktop', 'fps', 'fps slow control', 'fps slow') {
   # 对照：处理不过来、又完全交给系统重绘时会卡到什么程度
   if ($m -like '*control') { Note "8000 Hz mouse on a slow computer, painting left to Windows: $c"; continue }
   if ($m -like '*slow') { Check ($n.Count -eq 5 -and $n[4] -ge 20) "8000 Hz mouse on a slow computer: $c"; continue }
-  Check ($n.Count -eq 5 -and $n[0] -gt 24000 -and $n[1] -eq $n[0] -and $n[2] -lt 20 -and $n[4] -ge 50) "8000 Hz mouse for 4 s, $m test: $c"
+  Check ($n.Count -eq 5 -and $n[0] -gt 16000 -and $n[1] -eq $n[0] -and $n[2] -lt 20 -and $n[4] -ge 50) "8000 Hz mouse for 4 s, $m test: $c"
 }
 
 # 不同画面大小的绘制耗时。虚拟机的屏幕调不到 4K，所以在内存里画

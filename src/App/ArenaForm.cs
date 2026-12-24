@@ -41,7 +41,7 @@ namespace DpiFinder
         Combo[] combos; Target[] targets;
         readonly List<Trial> trials = new List<Trial>();
         List<Sample> samples; double shownAt; int misses;
-        bool absoluteSeen;
+        bool absoluteSeen, moved; double cursorX, cursorY;      // 上次请求重画的光标位置
 
         /// <summary>每一档的归一化轨迹（起点 0,0，目标 1,0），给结果页画图。</summary>
         public readonly Dictionary<double, List<PointF[]>> Paths = new Dictionary<double, List<PointF[]>>();
@@ -131,12 +131,12 @@ namespace DpiFinder
             if (mode == TestMode.Desktop) { X = ClientSize.Width / 2.0; Y = ClientSize.Height / 2.0; }
             Cursor.Hide();
             Hold();
-            mouse.Input += OnRaw;
+            mouse.Input += OnRaw; mouse.Done += OnBatch;
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            mouse.Input -= OnRaw;
+            mouse.Input -= OnRaw; mouse.Done -= OnBatch;
             Cursor.Clip = Rectangle.Empty;
             Cursor.Show();
             if (devices.Count > 0) MouseId = mouse.DeviceId(devices.OrderByDescending(d => d.Value).First().Key);
@@ -184,24 +184,29 @@ namespace DpiFinder
                 double g = Gain;
                 if (mode == TestMode.Desktop)
                 {
-                    InvalidateCursor();
                     X = Math.Max(0, Math.Min(ClientSize.Width - 1, X + e.Dx * g));
                     Y = Math.Max(0, Math.Min(ClientSize.Height - 1, Y + e.Dy * g));
-                    InvalidateCursor();
                 }
                 else
                 {
                     X += e.Dx * g; Y = Math.Max(-89, Math.Min(89, Y - e.Dy * g));
-                    Invalidate();
                 }
                 if (State == Phase.Run) samples.Add(new Sample(e.Time, X, Y));
-                KeepPainting();
+                moved = true;
             }
             if (e.LeftDown)
             {
                 if (State == Phase.Ready) { PlanBlock(); trials.Clear(); State = Phase.Run; NextTarget(); }
                 else if (State == Phase.Run) Click_(e.Time);
             }
+        }
+
+        void OnBatch()
+        {
+            if (!moved) return;
+            moved = false;
+            if (mode == TestMode.Desktop) { InvalidateCursor(cursorX, cursorY); InvalidateCursor(cursorX = X, cursorY = Y); } else Invalidate();
+            KeepPainting();
         }
 
         void NextTarget()
@@ -256,7 +261,7 @@ namespace DpiFinder
 
         // ---- 绘制 ----
         float Unit { get { return DeviceDpi / 96f; } }
-        void InvalidateCursor() { float u = Unit; Invalidate(new Rectangle((int)(X - 3 * u), (int)(Y - 3 * u), (int)(24 * u), (int)(32 * u))); }
+        void InvalidateCursor(double x, double y) { float u = Unit; Invalidate(new Rectangle((int)(x - 3 * u), (int)(y - 3 * u), (int)(24 * u), (int)(32 * u))); }
 
         double paintedAt, paintCost;      // 上一帧开始的时刻和耗时（含拷贝到屏幕），毫秒
         protected override void WndProc(ref Message m)
