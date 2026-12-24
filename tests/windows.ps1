@@ -16,6 +16,17 @@ Add-Type 'using System.Runtime.InteropServices; public static class Spi {
   public static string Elevated(int pid) { System.IntPtr t; int n; var b = new byte[64];
     if (!OpenProcessToken(OpenProcess(0x1000, false, pid), 8, out t) || !GetTokenInformation(t, 25, b, 64, out n)) return "unknown";
     return "integrity 0x" + System.BitConverter.ToInt32(b, n - 4).ToString("X"); }      // 0x2000 普通，0x3000 管理员
+  [DllImport("advapi32.dll")] static extern bool DuplicateTokenEx(System.IntPtr t, uint a, System.IntPtr s, int l, int k, out System.IntPtr n);
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode)] static extern bool ConvertStringSidToSid(string s, out System.IntPtr sid);
+  [StructLayout(LayoutKind.Sequential)] struct Label { public System.IntPtr Sid; public uint Attr; }
+  [DllImport("advapi32.dll")] static extern bool SetTokenInformation(System.IntPtr t, int c, ref Label l, int n);
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct Startup { public int cb; public string r, desktop, title; public int x, y, w, h, cx, cy, fill, flags; public short show, r2; public System.IntPtr r3, i, o, e; }
+  [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessWithTokenW(System.IntPtr t, uint f, string app, System.Text.StringBuilder cmd, uint c, System.IntPtr env, string dir, ref Startup s, System.IntPtr[] p);
+  // 复制自己的令牌，把完整性级别降到普通用户，再用它启动程序
+  public static void StartNormal(string cmd, string dir) { System.IntPtr t, d; var l = new Label { Attr = 0x20 }; var s = new Startup(); s.cb = Marshal.SizeOf(typeof(Startup));
+    OpenProcessToken(System.Diagnostics.Process.GetCurrentProcess().Handle, 0xF01FF, out t); DuplicateTokenEx(t, 0xF01FF, System.IntPtr.Zero, 2, 1, out d);
+    ConvertStringSidToSid("S-1-16-8192", out l.Sid); SetTokenInformation(d, 25, ref l, Marshal.SizeOf(typeof(Label)) + 12);
+    if (!CreateProcessWithTokenW(d, 0, null, new System.Text.StringBuilder(cmd), 0, System.IntPtr.Zero, dir, ref s, new System.IntPtr[4])) throw new System.ComponentModel.Win32Exception(); }
   public static void SetAccel(int a, int b, int c) { Arr(4, 0, new[] { a, b, c }, 0); }
   public static string Accel() { var v = new int[3]; Arr(3, 0, v, 0); return string.Join(",", v); } }'
 $debug = Resolve-Path src/bin/Debug/net48/DpiFinder.exe
@@ -62,8 +73,10 @@ function In-Game($start) {
 $script:shot = 1
 $r = In-Game { $script:p = Start-Process $debug '--bot game' -PassThru }; End $p
 Check ($r -like '38.10 cm*') "turning inside another program's window: $r"
-$r = In-Game { runas /trustlevel:0x20000 "$debug --bot game" | Out-Null }
-$q = Get-Process DpiFinder -ErrorAction Ignore; Note "app without admin rights ($(if ($q) { [Spi]::Elevated($q[0].Id) } else { 'not running' })), game with admin rights: $r"
+$r = In-Game { [Spi]::StartNormal("`"$debug`" --bot game", "$PWD") }
+$q = Get-Process DpiFinder -ErrorAction Ignore; $level = if ($q) { [Spi]::Elevated($q[0].Id) } else { 'not running' }
+Check ($level -eq 'integrity 0x2000') "app started without admin rights: $level"
+Note "app without admin rights, game with admin rights: $r"
 $q | Stop-Process -Force -ErrorAction Ignore
 
 # 2. 两种测试都能完整做完
