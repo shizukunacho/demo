@@ -9,6 +9,19 @@ Add-Type 'using System.Runtime.InteropServices; public static class Spi {
   public static void SetSpeed(int v) { Put(0x71, 0, (System.IntPtr)v, 0); }
   [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, System.IntPtr e);
   public static void Click() { mouse_event(2, 0, 0, 0, System.IntPtr.Zero); mouse_event(4, 0, 0, 0, System.IntPtr.Zero); }
+  [StructLayout(LayoutKind.Sequential)] public struct Box { public int L, T, R, B; }
+  delegate bool Each(System.IntPtr h, System.IntPtr p);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, System.IntPtr p);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(System.IntPtr h);
+  [DllImport("user32.dll")] static extern int GetWindowTextLength(System.IntPtr h);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(System.IntPtr h, out Box b);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(System.IntPtr h, out int pid);
+  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")] static extern bool Area(uint a, uint u, out Box b, uint f);
+  // 某个进程的可见窗口有没有超出任务栏以外的可用区域（允许 8 像素，Windows 的窗口有一圈看不见的边）
+  public static string Fits(int pid) { Box a; Area(0x30, 0, out a, 0); var s = new System.Text.StringBuilder("work area " + (a.R - a.L) + "x" + (a.B - a.T)); bool ok = true; int n = 0;
+    EnumWindows((h, p) => { int q; Box b; GetWindowThreadProcessId(h, out q); if (q == pid && IsWindowVisible(h) && GetWindowTextLength(h) > 0 && GetWindowRect(h, out b)) { n++;
+      s.Append(", window " + (b.R - b.L) + "x" + (b.B - b.T) + " at " + b.L + "," + b.T); ok &= b.L >= a.L - 8 && b.T >= a.T - 8 && b.R <= a.R + 8 && b.B <= a.B + 8; } return true; }, System.IntPtr.Zero);
+    return (ok && n > 0 ? "fits: " : "too big: ") + s; }
   [StructLayout(LayoutKind.Sequential)] struct Input { public int Type, Dx, Dy; public uint Data, Flags, Time; public System.IntPtr Extra; }
   // 每毫秒发 8 个移动，相当于 8000 Hz 的鼠标，返回发出的个数
   public static int Flood(int ms) { var w = System.Diagnostics.Stopwatch.StartNew(); int n = 0;
@@ -188,6 +201,14 @@ $p = Start-Process $debug '--bot script "772,46 wait wait wait"' -PassThru; Star
 $i = [System.Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save("$PWD/shots/card.png") }
 Check ($i -and $i.Width -eq 1470 -and $i.Height -eq 534) "result picture copied: $($i.Width)x$($i.Height)"
 End $p
+
+# 4c. 屏幕很小时窗口也要完整显示
+Resize 800 600
+if ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width -lt 1000 -or [Spi]::Fits($PID) -match 'area (8|10)') {
+  $p = Start-Process $debug '--bot details' -PassThru; Start-Sleep 6; Shot 'small'; $r = [Spi]::Fits($p.Id); End $p
+  Check ($r -like 'fits*window*window*') "small screen, main and details windows: $r"
+} else { Note 'small screen: resolution could not be changed' }
+Resize 1920 1080
 
 # 5. 正式版正常启动
 Seed '{"Dpi":800}'
