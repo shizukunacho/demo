@@ -84,7 +84,7 @@ namespace DpiFinder
                 if (i < 2) Ui.Draw(g, "转满一圈", Ui.Text(13 * s), Ui.OnDeepDim, x + 90 * s, y - 26 * s, 0, 0);
                 if (done) Ui.Fill(g, new RectangleF(x - r, y - r, 2 * r, 2 * r), r, Ui.Sun);
                 else Ui.Stroke(g, new RectangleF(x - r, y - r, 2 * r, 2 * r), r, Ui.OnDeepDim, 2 * s);
-                Ui.Draw(g, (i + 1).ToString(), Ui.Num(18 * s), done ? Ui.Deep : Color.White, x, y - 12 * s, 0, 0);
+                Ui.Centre(g, (i + 1).ToString(), Ui.Num(18 * s), done ? Ui.Deep : Color.White, x, y);
                 Ui.Draw(g, "点左键", Ui.Text(13 * s), Ui.OnDeepDim, x, y + 28 * s, 0, 0);
             }
             Ui.Draw(g, Cm > 0 ? "转一圈 " + Cm.ToString("0.0") + " 厘米" : "切到游戏，连续转两圈", Ui.Text(20 * s, true), Ui.Ink, 32 * s, 160 * s);

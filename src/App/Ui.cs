@@ -53,6 +53,16 @@ namespace DpiFinder
             return size.Height;
         }
 
+        /// <summary>按笔画的实际范围上下居中。不同字体的留白不一样，按行高居中会偏。</summary>
+        public static void Centre(Graphics g, string s, Font f, Color c, float x, float y)
+        {
+            using (var p = new GraphicsPath())
+            {
+                p.AddString(s, f.FontFamily, (int)f.Style, f.Size, PointF.Empty, Fmt); var b = p.GetBounds();
+                Draw(g, s, f, c, x, y - b.Top - b.Height / 2, 0, 0);
+            }
+        }
+
         public static GraphicsPath Round(RectangleF r, float d)
         {
             var p = new GraphicsPath(); d = Math.Min(d * 2, Math.Min(r.Width, r.Height));

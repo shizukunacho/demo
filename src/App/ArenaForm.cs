@@ -344,7 +344,7 @@ namespace DpiFinder
             {
                 float kx = cx + (i - 1) * 140 * u;
                 Ui.Fill(g, new RectangleF(kx - 24 * u, y + 82 * u, 48 * u, 48 * u), 9 * u, i == 1 ? Ui.Sun : Color.White);
-                Ui.Draw(g, (i + 1).ToString(), Ui.Num(24 * u), Ui.Deep, kx, y + 90 * u, 0, 0);
+                Ui.Centre(g, (i + 1).ToString(), Ui.Num(24 * u), Ui.Deep, kx, y + 106 * u);
                 Ui.Draw(g, names[i], Ui.Text(14 * u), Ui.OnDeepDim, kx, y + 140 * u, 0, 0);
             }
         }
