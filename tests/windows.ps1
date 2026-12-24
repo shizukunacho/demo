@@ -181,6 +181,13 @@ $rows = foreach ($r in 1..3) { foreach ($q in @(400, .42), @(566, .3), @(800, .1
 Seed (@{ Dpi = 800; Desktop = $rows } | ConvertTo-Json -Depth 5)
 $p = Start-Process $debug '--bot script "570,358 wait wait wait"' -PassThru; Start-Sleep 6; Shot 'dialog'; End $p
 
+# 4b. 复制结果图
+[System.Windows.Forms.Clipboard]::Clear()
+$p = Start-Process $debug '--bot script "772,46 wait wait wait"' -PassThru; Start-Sleep 5; Shot 'copy'
+$i = [System.Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save("$PWD/shots/card.png") }
+Check ($i -and $i.Width -eq 1470 -and $i.Height -eq 534) "result picture copied: $($i.Width)x$($i.Height)"
+End $p
+
 # 5. 正式版正常启动
 Seed '{"Dpi":800}'
 $p = Start-Process $release -PassThru; Start-Sleep 5; Shot 'release'

@@ -21,7 +21,7 @@ namespace DpiFinder
         sealed class Figure { public string Label, Value; public bool Big; }
         readonly List<Figure> figures = new List<Figure>();
         string kicker = "", advice = "", derived = ""; bool derivedWarn; Recommendation rec;
-        readonly UiButton details, firstTest;
+        readonly UiButton details, share, firstTest;
         // 测试与设置
         readonly UiButton desktopButton, fpsButton, monitorButton, measure, turn, clear;
         readonly string[] status = { "", "", "" };
@@ -45,6 +45,7 @@ namespace DpiFinder
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
 
             details = new UiButton("查看详情", Look.OnDeep, ShowDetails);
+            share = new UiButton("复制图片", Look.OnDeep, CopyCard);
             firstTest = new UiButton("开始第一次测试", Look.Sun, () => BeginTest(TestMode.Desktop));
             desktopButton = new UiButton("开始", Look.Primary, () => BeginTest(TestMode.Desktop));
             fpsButton = new UiButton("开始", Look.Primary, () => BeginTest(TestMode.Fps));
@@ -54,7 +55,7 @@ namespace DpiFinder
             clear = new UiButton("清除数据", Look.Quiet, ClearData);
             game = new UiPicker("游戏", Game.All, Game.Find(Store.Game));
             var hero = new HeroPanel(this);
-            hero.Controls.Add(details); hero.Controls.Add(firstTest);
+            hero.Controls.Add(details); hero.Controls.Add(share); hero.Controls.Add(firstTest);
             Controls.AddRange(new Control[] { hero, desktopButton, fpsButton, monitorButton, dpi, measure, game, sens, cm, turn, autostart, clear });
 
             dpi.Box.Text = Store.Dpi.ToString("0");
@@ -93,7 +94,7 @@ namespace DpiFinder
             Ui.Fit = Math.Min(1, Math.Min((area.Width - frame.Width) / (W * DeviceDpi / 96f), (area.Height - frame.Height) / (H * DeviceDpi / 96f)));
             ClientSize = new Size((int)(W * S), (int)(H * S));
             Put(Controls[0], 0, 0, W, HeroH);
-            Put(details, W - Pad - 104, 28, 104, 36); Put(firstTest, Pad, 150, 176, 44);
+            Put(details, W - Pad - 104, 28, 104, 36); Put(share, W - Pad - 216, 28, 104, 36); Put(firstTest, Pad, 150, 176, 44);
             var buttons = new[] { desktopButton, fpsButton, monitorButton };
             for (int i = 0; i < 3; i++) Put(buttons[i], Side - 48 - 92, StepY(i) + 8, 92, 40);
             float x = Side, w = W - Pad - Side, y = HeroH + 30;
@@ -142,12 +143,34 @@ namespace DpiFinder
         {
             readonly MainForm f;
             public HeroPanel(MainForm f) { this.f = f; DoubleBuffered = true; BackColor = Ui.Deep; }
-            protected override void OnPaint(PaintEventArgs e) { Ui.Prepare(e.Graphics); f.PaintHero(e.Graphics); }
+            protected override void OnPaint(PaintEventArgs e) { Ui.Prepare(e.Graphics); f.PaintHero(e.Graphics, f.S); }
         }
 
-        void PaintHero(Graphics g)
+        /// <summary>把当前方案画成一张图放进剪贴板，方便发给朋友。只有画面上这些内容，没有其他个人数据。</summary>
+        void CopyCard()
         {
-            float s = S, x = Pad * s;
+            const float s = 1.5f, foot = 56;
+            using (var bmp = new Bitmap((int)(W * s), (int)((HeroH + foot) * s)))
+            {
+                using (var g = Graphics.FromImage(bmp)) using (var line = new Pen(Ui.DeepLine, s))
+                {
+                    g.Clear(Ui.Deep); Ui.Prepare(g); PaintHero(g, s);
+                    float y = (HeroH + 6) * s;
+                    g.DrawLine(line, Pad * s, y, (W - Pad) * s, y);
+                    Ui.Draw(g, "DPI Finder", Ui.Text(15 * s, true), Ui.Sun, Pad * s, y + 14 * s);
+                    Ui.Draw(g, "每次约 6 分钟，测出适合你的鼠标 DPI", Ui.Text(14 * s), Ui.OnDeepDim, (W - Pad) * s, y + 15 * s, 0, 1);
+                }
+                try { Clipboard.SetImage(bmp); share.Text = "已复制"; }
+                catch (System.Runtime.InteropServices.ExternalException) { share.Text = "请再点一次"; }      // 剪贴板正被别的程序占用
+            }
+            var t = new Timer { Interval = 2000 };
+            t.Tick += delegate { t.Dispose(); share.Text = "复制图片"; };
+            t.Start();
+        }
+
+        void PaintHero(Graphics g, float s)
+        {
+            float x = Pad * s;
             Ui.Draw(g, kicker, Ui.Text(14 * s), Ui.OnDeepDim, x, 32 * s);
             if (figures.Count == 0)
             {
@@ -300,7 +323,7 @@ namespace DpiFinder
             tray.Text = Monitor.Running ? "DPI Finder：监测中" : "DPI Finder";
             rec = Recommendation.Build(Store, CurrentLevel, Screen.PrimaryScreen.Bounds.Width);
             ShowAdvice(rec, g);
-            details.Visible = Store.Desktop.Count + Store.Fps.Count > 0; firstTest.Visible = figures.Count == 0;
+            details.Visible = Store.Desktop.Count + Store.Fps.Count > 0; firstTest.Visible = figures.Count == 0; share.Visible = figures.Count > 0;
             Invalidate(true);
         }
 
