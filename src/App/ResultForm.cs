@@ -10,6 +10,7 @@ namespace DpiFinder
     /// <summary>一项测试的展示内容。</summary>
     sealed class ResultView
     {
+        public string Unsure;      // 还不能报把握时的说明，null 表示可以报
         public string Title, XTitle; public Decision D; public double Current; public bool IsDpi;
         public Func<double, string> Name;                       // 档位显示名
         public string[] Head; public List<string[]> Rows; public List<string> Notes = new List<string>();
@@ -45,8 +46,9 @@ namespace DpiFinder
             if (d.Outside) v.Notes.Insert(0, isDpi || !Fps.AtLimit(d)
                 ? "再测一次，程序会自动移动范围。"
                 : "这已经是程序能测的极限。请以它为起点，再按手感微调。");
-            else if (d.Preliminary) v.Notes.Insert(0, "只测了一次，属于初步结果。改天再测一次，多次成绩会自动合并。");
-            else if (!d.Reliable) v.Notes.Insert(0, d.Prob.Min() > .5 ? "各档差别很小，速度对你影响不大。" : "把握还不够，再测一次会更准。");
+            else if (d.Preliminary) v.Unsure = "只测了一次，再测一次才能算出把握。";
+            if (!d.Outside && d.Preliminary) v.Notes.Insert(0, "最好改天再测一次，多次成绩会自动合并。");
+            else if (!d.Outside && !d.Reliable) v.Notes.Insert(0, d.Prob.Min() > .5 ? "各档差别很小，速度对你影响不大。" : "把握还不够，再测一次会更准。");
             return v;
         }
 
@@ -62,6 +64,7 @@ namespace DpiFinder
                 var b = days.Where(x => x.Valid && x.Level == l).ToList(); double n = b.Sum(x => x.N);
                 return new[] { name(l), DailyPlan.Dates(b).ToString(), n.ToString("0"), Pct(b.Sum(x => x.Overshoot) / n), Pct(b.Sum(x => x.Stall) / n), (b.Sum(x => x.Corrections) / n).ToString("0.0") };
             }).ToList();
+            if (!DailyPlan.Finished(days, d)) v.Unsure = "监测还没有结论，这些数字每天都会变，先不用改设置。";
             v.Notes.Add("日常使用时程序不知道按钮大小，只能把点击位置当作目标，所以冲过头等数据只适合各档互相比较。");
             return v;
         }
@@ -135,9 +138,10 @@ namespace DpiFinder
         /// <summary>测量和绘制走同一段代码，保证高度一致。</summary>
         float Paint_(Graphics g, int width, bool paint)
         {
-            float s = Ui.Scale(this), x = 40 * s, w = width - 80 * s, y = 32 * s; var d = v.D;
-            y += Ui.Draw(g, d.Outside ? "你可能适合更" + (d.Faster ? "快" : "慢") + "的速度" : d.Lo == d.Hi && d.RangeHigh / d.RangeLow < 1.05 ? Rough(d.Best) + " 最适合你" : (v.IsDpi ? Rough(d.RangeLow) + " 到 " + Rough(d.RangeHigh) : Rough(d.RangeHigh) + " 到 " + Rough(d.RangeLow)) + " 都适合你", Ui.Text(28 * s, true), Ui.Ink, x, y) + 6 * s;
+            float s = Ui.Scale(this), x = 40 * s, w = width - 80 * s, y = 32 * s; var d = v.D; string maybe = v.Unsure != null ? " 可能" : " ";
+            y += Ui.Draw(g, d.Outside ? "你可能适合更" + (d.Faster ? "快" : "慢") + "的速度" : d.Lo == d.Hi && d.RangeHigh / d.RangeLow < 1.05 ? Rough(d.Best) + maybe + "最适合你" : (v.IsDpi ? Rough(d.RangeLow) + " 到 " + Rough(d.RangeHigh) : Rough(d.RangeHigh) + " 到 " + Rough(d.RangeLow)) + (maybe == " " ? " 都" : maybe) + "适合你", Ui.Text(28 * s, true), Ui.Ink, x, y) + 6 * s;
             y += Ui.Draw(g, d.Outside ? "测过的速度里，" + Rough(d.Best) + " 附近用时最短。"
+                : v.Unsure != null ? "目前 " + Rough(d.Best) + " 附近用时最短。" + v.Unsure
                 : string.Format("建议从 {0} 开始，有 {1:0}% 的把握，用时与你的最好水平相差不到 5%。", Rough(d.Best), Math.Min(99, d.Confidence * 100)), Ui.Text(15 * s), Ui.Dim, x, y, w) + 16 * s;
             foreach (var n in v.Notes) y += Ui.Draw(g, n, Ui.Text(14 * s), Ui.Ink, x, y, w) + 8 * s;
 

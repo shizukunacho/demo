@@ -345,8 +345,9 @@ namespace DpiFinder
             if (r.HasDesktop)
             {
                 figures.Add(new Figure { Label = "鼠标 DPI", Value = r.Dpi.ToString("0"), Big = true });
-                // 把握只对测过的档位成立，最佳速度可能在范围外时不能报这个数字
+                // 把握只对测过的档位成立，最佳速度可能在范围外、或只测了一次时不能报这个数字
                 a.Add(r.DesktopAtEdge ? Beyond(both ? "桌面点击和瞄准" : "桌面点击", r.DesktopFaster)
+                    : r.DesktopPreliminary ? (r.KeepDesktop ? "现在的桌面速度可以先不改。" : "可以先用这个 DPI。") + "只测了一次，再测一次才能算出把握。Windows 指针速度请设为 10。"
                     : string.Format("{0}{1}有 {2:0}% 的把握：用这个 DPI，点击用时与你的最好水平相差不到 5%。Windows 指针速度请设为 10。",
                     r.KeepDesktop ? "桌面速度不用改。" : "", r.FromDaily ? "日常监测" : "桌面测试", Math.Min(99, r.DpiConfidence * 100)));
             }

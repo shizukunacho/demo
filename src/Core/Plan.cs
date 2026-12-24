@@ -223,7 +223,7 @@ namespace DpiFinder
     /// <summary>综合各项结果得出的最终设置。</summary>
     public sealed class Recommendation
     {
-        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, DesktopReliable, FpsReliable, FpsAtEdge, FpsAtLimit, FpsFaster, DesktopAtEdge, DesktopFaster;
+        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, DesktopReliable, DesktopPreliminary, FpsReliable, FpsAtEdge, FpsAtLimit, FpsFaster, DesktopAtEdge, DesktopFaster;
         public double Dpi, DpiLow, DpiHigh, DpiConfidence;
         public double Cm360, CmLow, CmHigh, FpsConfidence, Edpi, Sens, MinDpi;
 
@@ -238,7 +238,7 @@ namespace DpiFinder
             double gameDpi = s.Dpi;
             if (d != null)
             {
-                r.HasDesktop = true; r.DesktopReliable = d.Reliable; r.DesktopAtEdge = d.Outside; r.DesktopFaster = d.Faster;
+                r.HasDesktop = true; r.DesktopReliable = d.Reliable; r.DesktopPreliminary = d.Preliminary; r.DesktopAtEdge = d.Outside; r.DesktopFaster = d.Faster;
                 r.KeepDesktop = Keep(d, current);
                 r.Dpi = Units.RoundDpi(r.KeepDesktop ? current : d.Best);
                 r.DpiLow = Units.RoundDpi(d.RangeLow); r.DpiHigh = Units.RoundDpi(d.RangeHigh);

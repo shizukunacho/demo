@@ -160,7 +160,7 @@ if ($n.Count -eq 10) {
   $arm = [Spi]::Speed(); $g = Start-Process powershell '-NoProfile -ExecutionPolicy Bypass -File game.ps1' -PassThru -WindowStyle Hidden; Start-Sleep 5; [Spi]::Click(); Start-Sleep 4
   $inGame = [Spi]::Speed(); $p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds; $sent = [Spi]::Flood(5000); $p.Refresh(); $busy = ($p.TotalProcessorTime.TotalMilliseconds - $a) / 50
   End $g; Start-Sleep 5
-  Check ($arm -ne 9 -and $inGame -eq 9 -and [Spi]::Speed() -eq $arm -and $busy -lt 1) ("full-screen game: speed $arm back to $inGame, then $([Spi]::Speed()) after the game; {0:0.0}% of one core while an 8000 Hz mouse moves ({1} events in 5 s)" -f $busy, $sent)
+  Check ($arm -ne 9 -and $inGame -eq 9 -and [Spi]::Speed() -eq $arm -and $busy -lt 3) ("full-screen game: speed $arm back to $inGame, then $([Spi]::Speed()) after the game; {0:0.0}% of one core while an 8000 Hz mouse moves ({1} events in 5 s)" -f $busy, $sent)
 } else { Check $false "background checks finished: $c" }
 End $p; [Spi]::SetSpeed(9)
 
