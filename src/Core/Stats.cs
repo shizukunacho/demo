@@ -26,6 +26,8 @@ namespace DpiFinder
         public bool Preliminary;          // 数据太少，只能算初步结果
         public bool Outside;              // 最好的一档就在测试范围边缘，真正的最佳值可能在范围外
         public bool Reliable { get { return Confidence >= Stats.Reliable && !Outside && !Preliminary; } }
+        /// <summary>Outside 时，真正的最佳值在更快还是更慢的方向。</summary>
+        public bool Faster { get { return Best > Math.Sqrt(Levels[0] * Levels[Levels.Length - 1]); } }
         public bool EdgeLow { get { return Lo == 0; } }
         public bool EdgeHigh { get { return Hi == Levels.Length - 1; } }
         /// <summary>合适区间的边界：概率降到 50% 的位置，在两档之间插值。</summary>

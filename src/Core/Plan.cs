@@ -69,6 +69,12 @@ namespace DpiFinder
         public const int Rounds = 3;
         public const int MinRounds = 6;     // 只测一次（3 轮）时误报“可靠”的风险偏高，见 tests
 
+        /// <summary>最小目标的直径。一个计数跳 gain 远，直径不到 1.42 倍时有些位置怎么移都点不中。</summary>
+        public static double SmallTarget(double wanted, double maxGain) { return Math.Max(wanted, 1.5 * maxGain); }
+
+        /// <summary>模拟最快档时光标每次跳动超过 3 像素，就建议先把鼠标调到这个 DPI；不需要时返回 0。</summary>
+        public static double BetterDpi(double dpi, double[] levels) { double top = levels.Max(); return top / dpi <= 3 ? 0 : Math.Ceiling(top / 3 / 400) * 400; }
+
         /// <summary>档位取自固定的等比刻度（每档 √2 倍），所以换了中心值的多次测试也能合并。</summary>
         public static double[] DesktopLevels(double centre)
         {
@@ -182,7 +188,7 @@ namespace DpiFinder
     /// <summary>综合各项结果得出的最终设置。</summary>
     public sealed class Recommendation
     {
-        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, DesktopReliable, FpsReliable, FpsAtEdge, FpsAtLimit;
+        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, DesktopReliable, FpsReliable, FpsAtEdge, FpsAtLimit, FpsFaster, DesktopAtEdge, DesktopFaster;
         public double Dpi, DpiLow, DpiHigh, DpiConfidence;
         public double Cm360, CmLow, CmHigh, FpsConfidence, Edpi, Sens, MinDpi;
 
@@ -197,7 +203,7 @@ namespace DpiFinder
             double gameDpi = s.Dpi;
             if (d != null)
             {
-                r.HasDesktop = true; r.DesktopReliable = d.Reliable;
+                r.HasDesktop = true; r.DesktopReliable = d.Reliable; r.DesktopAtEdge = d.Outside; r.DesktopFaster = d.Faster;
                 r.KeepDesktop = Keep(d, current);
                 r.Dpi = Units.RoundDpi(r.KeepDesktop ? current : d.Best);
                 r.DpiLow = Units.RoundDpi(d.RangeLow); r.DpiHigh = Units.RoundDpi(d.RangeHigh);
@@ -211,7 +217,7 @@ namespace DpiFinder
             var f = ShortTest.Analyse(s.Fps);
             if (f != null)
             {
-                r.HasFps = true; r.FpsReliable = f.Reliable; r.FpsAtEdge = f.Outside; r.FpsAtLimit = Fps.AtLimit(f);
+                r.HasFps = true; r.FpsReliable = f.Reliable; r.FpsAtEdge = f.Outside; r.FpsFaster = f.Faster; r.FpsAtLimit = Fps.AtLimit(f);
                 r.KeepFps = cm > 0 && Keep(f, 360 / cm);
                 r.Cm360 = r.KeepFps ? cm : 360 / f.Best;
                 r.FpsConfidence = f.ProbAt(360 / r.Cm360);

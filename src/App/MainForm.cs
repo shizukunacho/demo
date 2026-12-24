@@ -44,9 +44,9 @@ namespace DpiFinder
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
 
             details = new UiButton("查看详情", Look.OnDeep, ShowDetails);
-            firstTest = new UiButton("开始第一次测试", Look.Sun, () => RunTest(TestMode.Desktop));
-            desktopButton = new UiButton("开始", Look.Primary, () => RunTest(TestMode.Desktop));
-            fpsButton = new UiButton("开始", Look.Primary, () => RunTest(TestMode.Fps));
+            firstTest = new UiButton("开始第一次测试", Look.Sun, () => BeginTest(TestMode.Desktop));
+            desktopButton = new UiButton("开始", Look.Primary, () => BeginTest(TestMode.Desktop));
+            fpsButton = new UiButton("开始", Look.Primary, () => BeginTest(TestMode.Fps));
             monitorButton = new UiButton("开始", Look.Primary, ToggleMonitor);
             measure = new UiButton("用尺子测", Look.Quiet, MeasureDpi);
             clear = new UiButton("清除数据", Look.Quiet, ClearData);
@@ -205,11 +205,23 @@ namespace DpiFinder
         bool UserAccel { get { return Store.Original != null ? Store.Original.Accel[2] != 0 : Native.AccelOn; } }
 
         // ---- 测试 ----
+        double[] LevelsFor(TestMode mode)
+        {
+            var last = ShortTest.Analyse(mode == TestMode.Desktop ? Store.Desktop : Store.Fps);
+            return mode == TestMode.Fps ? Fps.Levels(last) : ShortTest.DesktopLevels(last != null ? last.Best : CurrentLevel);
+        }
+
+        void BeginTest(TestMode mode)
+        {
+            double better = mode == TestMode.Desktop ? ShortTest.BetterDpi(Store.Dpi, LevelsFor(mode)) : 0;
+            if (better > 0 && UiDialog.Ask(this, "先把鼠标调到 " + better + " DPI", "这次要测更快的速度。按现在的 " + Store.Dpi + " DPI，光标会一跳一跳，快的几档会吃亏。\n\n请先在鼠标上调高 DPI，再更新右侧的“鼠标 DPI”。已有的成绩不受影响。", "我去调", "直接测")) return;
+            RunTest(mode);
+        }
+
         internal ArenaForm RunTest(TestMode mode)
         {
             var data = mode == TestMode.Desktop ? Store.Desktop : Store.Fps;
-            var last = ShortTest.Analyse(data);
-            double[] levels = mode == TestMode.Fps ? Fps.Levels(last) : ShortTest.DesktopLevels(last != null ? last.Best : CurrentLevel);
+            var levels = LevelsFor(mode);
             Monitor.Suspended = true;
             var arena = new ArenaForm(mode, Store.Dpi, levels, Mouse, round => { data.AddRange(round); Store.Save(); });
             arena.FormClosed += delegate
@@ -279,16 +291,21 @@ namespace DpiFinder
             return n == 0 ? "还没测" : n < ShortTest.MinRounds ? "再测一次，结果才可靠" : "已测 " + n + " 轮";
         }
 
+        static string Beyond(string what, bool faster) { return what + "时，你可能适合更" + (faster ? "快" : "慢") + "的速度。再测一次，程序会自动移动范围。"; }
+
         void ShowAdvice(Recommendation r, Game g)
         {
             figures.Clear();
             if (!r.HasDesktop && !r.HasFps) { kicker = "DPI Finder"; advice = "约 6 分钟。不用改鼠标设置，程序会自己模拟不同的速度。"; return; }
+            bool fpsMoves = g.Plays && r.HasFps && r.FpsAtEdge && !r.FpsAtLimit, both = fpsMoves && r.DesktopAtEdge && r.FpsFaster == r.DesktopFaster;
             bool sure = (!r.HasDesktop || r.DesktopReliable) && (!r.HasFps || r.FpsReliable);
             var a = new List<string>();
             if (r.HasDesktop)
             {
                 figures.Add(new Figure { Label = "鼠标 DPI", Value = r.Dpi.ToString("0"), Big = true });
-                a.Add(string.Format("{0}{1}表明，有 {2:0}% 的把握它与你的最快速度相差不到 5%。Windows 指针速度请设为 10。",
+                // 把握只对测过的档位成立，最佳速度可能在范围外时不能报这个数字
+                a.Add(r.DesktopAtEdge ? Beyond(both ? "桌面点击和瞄准" : "桌面点击", r.DesktopFaster)
+                    : string.Format("{0}{1}表明，有 {2:0}% 的把握它与你的最快速度相差不到 5%。Windows 指针速度请设为 10。",
                     r.KeepDesktop ? "桌面速度不用改。" : "", r.FromDaily ? "日常监测" : "桌面测试", Math.Min(99, r.DpiConfidence * 100)));
             }
             if (g.Plays && r.Cm360 > 0)
@@ -300,9 +317,9 @@ namespace DpiFinder
                 }
                 figures.Add(new Figure { Label = "转一圈", Value = r.Cm360.ToString("0.0") + " cm", Big = r.Edpi <= 0 });
                 double useDpi = r.HasDesktop ? r.Dpi : Store.Dpi;
-                a.Add(!r.HasFps ? "游戏灵敏度已按新 DPI 换算，瞄准手感不变。"
+                if (!both) a.Add(!r.HasFps ? "游戏灵敏度已按新 DPI 换算，瞄准手感不变。"
                     : useDpi < r.MinDpi ? string.Format("DPI 低于 {0} 时准星会跳像素，可以把 DPI 翻倍，同时把游戏灵敏度减半。", Units.RoundDpi(r.MinDpi))
-                    : r.FpsAtEdge ? "瞄准成绩在测试范围的边缘最好。" + (r.FpsAtLimit ? "请以此为起点按手感微调。" : "再测一次，程序会自动移动范围。")
+                    : r.FpsAtEdge ? r.FpsAtLimit ? "瞄准时，程序能测的最" + (r.FpsFaster ? "快" : "慢") + "一档成绩最好。请以此为起点按手感微调。" : Beyond("瞄准", r.FpsFaster)
                     : string.Format("瞄准时转一圈 {0:0} 到 {1:0} cm 都合适{2}。", r.CmLow, r.CmHigh, !r.KeepFps ? "" : Math.Abs(r.Sens - Store.Sens) < 0.0005 || r.Edpi <= 0 ? "，现在的手感不用改"
                         : "。现在的手感不用改，但换 DPI 后要把灵敏度改为 " + r.Sens.ToString("0.###")));
             }

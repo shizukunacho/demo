@@ -5,6 +5,7 @@ Add-Type 'using System.Runtime.InteropServices; public static class Spi {
   [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint u, ref int v, uint f);
   [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")] static extern bool Arr(uint a, uint u, int[] v, uint f);
   public static int Speed() { int v = 0; SystemParametersInfo(0x70, 0, ref v, 0); return v; }
+  public static void SetAccel(int a, int b, int c) { Arr(4, 0, new[] { a, b, c }, 0); }
   public static string Accel() { var v = new int[3]; Arr(3, 0, v, 0); return string.Join(",", v); } }'
 $debug = Resolve-Path src/bin/Debug/net48/DpiFinder.exe
 $release = Resolve-Path src/bin/Release/net48/DpiFinder.exe
@@ -40,6 +41,7 @@ foreach ($m in 'desktop', 'fps') {
 }
 
 # 3. 日常监测：换速度、记录移动、崩溃后恢复
+[Spi]::SetAccel(6, 10, 1)      # 先打开加速，才能验证它会被关掉再恢复
 $before = [Spi]::Speed(); $accel = [Spi]::Accel()
 Seed '{"Dpi":800}'
 $p = Start-Process $debug '--bot daily' -PassThru; Start-Sleep 5
@@ -56,7 +58,13 @@ $p = Start-Process $release '--tray' -PassThru; Start-Sleep 5
 Check ([Spi]::Speed() -eq $before -and [Spi]::Accel() -eq $accel) "release build restored speed $([Spi]::Speed()), accel $([Spi]::Accel())"
 End $p
 
-# 4. 正式版正常启动
+# 4. 弹窗与评分卡片的样子
+$rows = foreach ($r in 1..3) { foreach ($q in @(400, .42), @(566, .3), @(800, .18), @(1131, .08), @(1600, 0), @(2263, .03)) {
+  @{ Round = "r$r"; Date = '2026-01-01'; Level = $q[0]; LogTime = 6.7 + $q[1] + .01 * $r; Time = 900; SmallTime = 1100; Feel = 2 } } }
+Seed (@{ Dpi = 800; Desktop = $rows } | ConvertTo-Json -Depth 5)
+$p = Start-Process $debug '--bot script "570,358 wait wait wait"' -PassThru; Start-Sleep 6; Shot 'dialog'; End $p
+
+# 5. 正式版正常启动
 Seed '{"Dpi":800}'
 $p = Start-Process $release -PassThru; Start-Sleep 5; Shot 'release'
 Check (!$p.HasExited) 'release build starts and keeps running'

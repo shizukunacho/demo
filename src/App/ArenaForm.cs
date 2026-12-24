@@ -68,9 +68,18 @@ namespace DpiFinder
 
         // ---- 几何 ----
         double[] Distances { get { return mode == TestMode.Desktop ? new[] { 0.10, 0.35, 0.70 }.Select(f => f * ClientSize.Width).ToArray() : new double[] { 6, 18, 45 }; } }
-        double[] Sizes { get { return mode == TestMode.Desktop ? new double[] { 6, 16, 40 }.Select(s => s * DeviceDpi / 96).ToArray() : new[] { 0.8, 1.6, 3.2 }; } }
+        double[] Sizes
+        {
+            get
+            {
+                var s = mode == TestMode.Desktop ? new double[] { 6, 16, 40 }.Select(v => v * DeviceDpi / 96).ToArray() : new[] { 0.8, 1.6, 3.2 };
+                s[0] = ShortTest.SmallTarget(s[0], blocks.Max(b => GainOf(b.Level)));    // 所有档位用同样的大小，比较才公平
+                return s;
+            }
+        }
         /// <summary>一个鼠标计数对应的像素或角度。</summary>
-        internal double Gain { get { double l = blocks[Math.Min(index, blocks.Count - 1)].Level; return mode == TestMode.Desktop ? l / dpi : l * 2.54 / dpi; } }
+        internal double Gain { get { return GainOf(blocks[Math.Min(index, blocks.Count - 1)].Level); } }
+        double GainOf(double level) { return mode == TestMode.Desktop ? level / dpi : level * 2.54 / dpi; }
         double Focal { get { return ClientSize.Width / 2.0 / Math.Tan(Fps.Fov / 2 * Math.PI / 180); } }
 
         double Error()
@@ -86,7 +95,8 @@ namespace DpiFinder
         /// <summary>安排一组目标：每种“距离 × 大小”正好各一次，随机方向，并保证都放得进屏幕。</summary>
         void PlanBlock()
         {
-            var all = Distances.SelectMany((d, i) => Sizes.Select((s, j) => new Combo { Distance = d, Size = s, Index = i * 3 + j })).ToArray();
+            var sizes = Sizes;
+            var all = Distances.SelectMany((d, i) => sizes.Select((s, j) => new Combo { Distance = d, Size = s, Index = i * 3 + j })).ToArray();
             for (int attempt = 0; ; attempt++)
             {
                 combos = Shuffle(all).Take(Warmup).Concat(Shuffle(all)).ToArray();

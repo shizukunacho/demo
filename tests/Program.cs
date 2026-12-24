@@ -44,6 +44,16 @@ static class Program
         Check(Math.Abs(fine.corrections - coarse.corrections) < .12 && fine.stalls > .97 && coarse.stalls > .97,
             string.Format("计数粗细不影响轨迹分析：修正 {0:0.00} 与 {1:0.00} 次，停顿检出 {2:P0} 与 {3:P0}", fine.corrections, coarse.corrections, fine.stalls, coarse.stalls));
 
+        bool reach = true; var rg = new Random(4);
+        foreach (double gain in new[] { 1, 2.83, 5.66, 8 })
+            for (int i = 0; i < 2000; i++)
+            {
+                double ox = gain * rg.NextDouble(), oy = gain * rg.NextDouble(), near = new[] { (0.0, 0.0), (gain, 0), (0, gain), (gain, gain) }.Min(q => Math.Sqrt(Math.Pow(q.Item1 - ox, 2) + Math.Pow(q.Item2 - oy, 2)));
+                reach &= near <= ShortTest.SmallTarget(6, gain) / 2;
+            }
+        Check(reach, "计数再粗，最小的圆点也点得到");
+        Check(ShortTest.BetterDpi(800, ShortTest.DesktopLevels(800)) == 0 && ShortTest.BetterDpi(800, ShortTest.DesktopLevels(1600)) == 1600, "需要时才建议调高 DPI");
+
         // 走神：一次点击多花 3 秒，不应改变这一组的成绩
         var calm = Session(new Random(5), ShortTest.DesktopLevels(800), v => 0, 0, .05, .3, 0); double before = ShortTest.Times(calm)[4];
         double raw = calm[4].Logs.Average(); calm[4].Logs[2] = Math.Log(Math.Exp(calm[4].Logs[2]) + 3000); raw = calm[4].Logs.Average() - raw;

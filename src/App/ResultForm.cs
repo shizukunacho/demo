@@ -43,8 +43,8 @@ namespace DpiFinder
                     why.Count > 0 ? "轨迹显示" + string.Join("；", why) + "。" : "轨迹没有明显差别。"));
             }
             if (d.Outside) v.Notes.Insert(0, isDpi || !Fps.AtLimit(d)
-                ? "最佳速度可能在测试范围之外。再测一次，程序会自动移动范围。"
-                : "你在测试范围的边缘表现最好，而且已经到了程序能测的极限。请以边缘值为起点，再按手感微调。");
+                ? "再测一次，程序会自动移动范围。"
+                : "这已经是程序能测的极限。请以它为起点，再按手感微调。");
             else if (d.Preliminary) v.Notes.Insert(0, "只测了一次，属于初步结果。改天再测一次，多次成绩会自动合并。");
             else if (!d.Reliable) v.Notes.Insert(0, d.Prob.Min() > .5 ? "各档差别很小，速度对你影响不大。" : "把握还不够，再测一次会更准。");
             return v;
@@ -136,8 +136,9 @@ namespace DpiFinder
         float Paint_(Graphics g, int width, bool paint)
         {
             float s = DeviceDpi / 96f, x = 40 * s, w = width - 80 * s, y = 32 * s; var d = v.D;
-            y += Ui.Draw(g, d.Lo == d.Hi && d.RangeHigh / d.RangeLow < 1.05 ? Rough(d.Best) + " 最适合你" : (v.IsDpi ? Rough(d.RangeLow) + " 到 " + Rough(d.RangeHigh) : Rough(d.RangeHigh) + " 到 " + Rough(d.RangeLow)) + " 都适合你", Ui.Text(28 * s, true), Ui.Ink, x, y) + 6 * s;
-            y += Ui.Draw(g, string.Format("建议从 {0} 开始，有 {1:0}% 的把握，它与你的最快速度相差不到 5%。", Rough(d.Best), Math.Min(99, d.Confidence * 100)), Ui.Text(15 * s), Ui.Dim, x, y, w) + 16 * s;
+            y += Ui.Draw(g, d.Outside ? "你可能适合更" + (d.Faster ? "快" : "慢") + "的速度" : d.Lo == d.Hi && d.RangeHigh / d.RangeLow < 1.05 ? Rough(d.Best) + " 最适合你" : (v.IsDpi ? Rough(d.RangeLow) + " 到 " + Rough(d.RangeHigh) : Rough(d.RangeHigh) + " 到 " + Rough(d.RangeLow)) + " 都适合你", Ui.Text(28 * s, true), Ui.Ink, x, y) + 6 * s;
+            y += Ui.Draw(g, d.Outside ? "测过的速度里，" + Rough(d.Best) + " 附近最快。"
+                : string.Format("建议从 {0} 开始，有 {1:0}% 的把握，它与你的最快速度相差不到 5%。", Rough(d.Best), Math.Min(99, d.Confidence * 100)), Ui.Text(15 * s), Ui.Dim, x, y, w) + 16 * s;
             foreach (var n in v.Notes) y += Ui.Draw(g, n, Ui.Text(14 * s), Ui.Ink, x, y, w) + 8 * s;
 
             y += 22 * s;
