@@ -1,0 +1,373 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Linq;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace DpiFinder
+{
+    sealed class MainForm : Form
+    {
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+        internal readonly Store Store; internal readonly RawMouse Mouse; internal readonly DailyMonitor Monitor;
+        readonly NotifyIcon tray; readonly bool startHidden; bool exiting, toldTray;
+        readonly Dictionary<TestMode, Dictionary<double, List<PointF[]>>> paths = new Dictionary<TestMode, Dictionary<double, List<PointF[]>>>();
+        bool loading = true;
+
+        // 顶部面板
+        sealed class Figure { public string Label, Value; public bool Big; }
+        readonly List<Figure> figures = new List<Figure>();
+        string kicker = "", advice = "", derived = ""; bool derivedWarn; Recommendation rec;
+        readonly UiButton details, firstTest;
+        // 测试与设置
+        readonly UiButton desktopButton, fpsButton, monitorButton, measure, clear;
+        readonly string[] status = { "", "", "" };
+        readonly UiInput dpi = new UiInput("鼠标 DPI"), sens = new UiInput("游戏内灵敏度"), cm = new UiInput("转一圈的距离，厘米");
+        readonly UiPicker game; readonly UiToggle autostart = new UiToggle("开机自动启动");
+
+        const int W = 980, HeroH = 300, H = 672, Pad = 44, Right = 664;
+        static readonly string[,] Steps =
+        {
+            { "桌面点击", "6 分钟，找出适合的鼠标 DPI" },
+            { "FPS 瞄准", "6 分钟，找出适合的 eDPI 和游戏灵敏度" },
+            { "日常监测", "1 到 3 周，每天随机换一档速度，用真实操作验证" },
+        };
+
+        public MainForm(Store store, bool startHidden)
+        {
+            Store = store; this.startHidden = startHidden;
+            Mouse = new RawMouse(); Monitor = new DailyMonitor(store, Mouse);
+            Text = "DPI Finder"; BackColor = Ui.Paper; Icon = Ui.MakeIcon();
+            FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+
+            details = new UiButton("查看详情", Look.OnDeep, ShowDetails);
+            firstTest = new UiButton("开始第一次测试", Look.Sun, () => RunTest(TestMode.Desktop));
+            desktopButton = new UiButton("开始", Look.Primary, () => RunTest(TestMode.Desktop));
+            fpsButton = new UiButton("开始", Look.Primary, () => RunTest(TestMode.Fps));
+            monitorButton = new UiButton("开始", Look.Primary, ToggleMonitor);
+            measure = new UiButton("用尺子测", Look.Quiet, MeasureDpi);
+            clear = new UiButton("清除数据", Look.Quiet, ClearData);
+            game = new UiPicker("游戏", Game.All, Game.Find(Store.Game));
+            var hero = new HeroPanel(this);
+            hero.Controls.Add(details); hero.Controls.Add(firstTest);
+            Controls.AddRange(new Control[] { hero, desktopButton, fpsButton, monitorButton, dpi, measure, game, sens, cm, autostart, clear });
+
+            dpi.Box.Text = Store.Dpi.ToString("0");
+            sens.Box.Text = Store.Sens > 0 ? Store.Sens.ToString("0.####") : ""; cm.Box.Text = Store.CustomCm > 0 ? Store.CustomCm.ToString("0.##") : "";
+            autostart.On = AutoStart;
+            loading = false;
+            foreach (var b in new[] { dpi, sens, cm }) b.Box.TextChanged += delegate { SaveInputs(); };
+            game.Changed += SaveInputs;
+            autostart.Toggled += v => AutoStart = v;
+
+            tray = new NotifyIcon { Icon = Icon, Text = "DPI Finder", Visible = true };
+            var menu = new ContextMenuStrip();
+            menu.Items.Add("打开", null, delegate { ShowMain(); });
+            menu.Items.Add("退出（恢复指针速度）", null, delegate { exiting = true; Close(); });
+            tray.ContextMenuStrip = menu; tray.DoubleClick += delegate { ShowMain(); };
+            Monitor.Notify += t => tray.ShowBalloonTip(6000, "DPI Finder", t, ToolTipIcon.Info);
+            Monitor.Changed += RefreshView;
+            Monitor.Attach();
+            Arrange(); RefreshView();
+            Shown += delegate { ActiveControl = null; };
+        }
+
+        // ---- 布局与绘制 ----
+        float S { get { return DeviceDpi / 96f; } }
+        void Put(Control c, float x, float y, float w, float h) { float s = S; c.SetBounds((int)(x * s), (int)(y * s), (int)(w * s), (int)(h * s)); }
+
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Arrange(); Ui.DeepCaption(this); }
+        protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); Arrange(); Invalidate(true); }
+
+        float StepY(int i) { return HeroH + 30 + i * 110; }
+
+        void Arrange()
+        {
+            ClientSize = new Size((int)(W * S), (int)(H * S));
+            Put(Controls[0], 0, 0, W, HeroH);
+            Put(details, W - Pad - 104, 28, 104, 36); Put(firstTest, Pad, 150, 176, 44);
+            var buttons = new[] { desktopButton, fpsButton, monitorButton };
+            for (int i = 0; i < 3; i++) Put(buttons[i], Right - 48 - 92, StepY(i) + 8, 92, 40);
+            float x = Right, w = W - Pad - Right, y = HeroH + 30;
+            Put(dpi, x, y + 22, w - 104, 42); Put(measure, x + w - 96, y + 22, 96, 42);
+            Put(game, x, y + 100, w, 42);
+            bool custom = Game.Find(Store.Game).Custom;
+            Put(sens, x, y + 178, custom ? (w - 10) / 2 : w, 42); Put(cm, x + (w + 10) / 2, y + 178, (w - 10) / 2, 42);
+            Put(autostart, x, H - 60, 160, 36); Put(clear, x + w - 96, H - 60, 96, 36);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; float s = S; g.Clear(Ui.Paper); Ui.Prepare(g);
+            using (var line = new Pen(Ui.Line, s))
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    float y = StepY(i);
+                    if (i > 0) g.DrawLine(line, Pad * s, (y - 16) * s, (Right - 48) * s, (y - 16) * s);
+                    Ui.Draw(g, Steps[i, 0], Ui.Text(18 * s, true), Ui.Ink, Pad * s, y * s);
+                    Ui.Draw(g, Steps[i, 1], Ui.Text(13.5f * s), Ui.Dim, Pad * s, (y + 30) * s);
+                    Progress(g, i, (y + 58) * s, s);
+                }
+                g.DrawLine(line, (Right - 24) * s, (HeroH + 30) * s, (Right - 24) * s, (H - 24) * s);
+            }
+            var lf = Ui.Text(13 * s); float x = Right * s, top = HeroH + 30; var gm = Game.Find(Store.Game);
+            Ui.Draw(g, "鼠标 DPI", lf, Ui.Dim, x, (top - 1) * s);
+            Ui.Draw(g, "游戏", lf, Ui.Dim, x, (top + 77) * s);
+            if (gm.Plays) Ui.Draw(g, "游戏内灵敏度", lf, Ui.Dim, x, (top + 155) * s);
+            if (gm.Custom) Ui.Draw(g, "转一圈（cm）", lf, Ui.Dim, cm.Left, (top + 155) * s);
+            Ui.Draw(g, derived, lf, derivedWarn ? Ui.Warn : Ui.Dim, x, (top + (gm.Plays ? 230 : 155)) * s, (W - Pad - Right) * s);
+        }
+
+        /// <summary>进度条：短测试以 6 轮为满，日常监测以 6 天为满。</summary>
+        void Progress(Graphics g, int i, float y, float s)
+        {
+            int done = i == 0 ? RoundsOf(Store.Desktop) : i == 1 ? RoundsOf(Store.Fps) : Store.Days.Count(d => d.Valid);
+            float x = Pad * s;
+            for (int k = 0; k < 6; k++, x += 22 * s) Ui.Fill(g, new RectangleF(x, y + 6 * s, 18 * s, 6 * s), 3 * s, k < done ? Ui.Accent : Ui.Line);
+            Ui.Draw(g, status[i], Ui.Text(13 * s), Ui.Dim, x + 8 * s, y);
+        }
+
+        static int RoundsOf(List<BlockRecord> b) { return b.Select(r => r.Round).Distinct().Count(); }
+
+        sealed class HeroPanel : Panel
+        {
+            readonly MainForm f;
+            public HeroPanel(MainForm f) { this.f = f; DoubleBuffered = true; BackColor = Ui.Deep; }
+            protected override void OnPaint(PaintEventArgs e) { Ui.Prepare(e.Graphics); f.PaintHero(e.Graphics); }
+        }
+
+        void PaintHero(Graphics g)
+        {
+            float s = S, x = Pad * s;
+            Ui.Draw(g, kicker, Ui.Text(14 * s), Ui.OnDeepDim, x, 32 * s);
+            if (figures.Count == 0)
+            {
+                Ui.Draw(g, "你适合多少 DPI？", Ui.Text(38 * s, true), Color.White, x, 60 * s);
+                Ui.Draw(g, advice, Ui.Text(14 * s), Ui.OnDeepDim, x + 196 * s, 162 * s);
+            }
+            else
+            {
+                foreach (var f in figures)
+                {
+                    var font = Ui.Num((f.Big ? 60 : 32) * s);
+                    float w = Math.Max(Ui.Measure(g, f.Value, font).Width, Ui.Measure(g, f.Label, Ui.Text(13 * s)).Width);
+                    float baseline = 142 * s, asc = font.Size * font.FontFamily.GetCellAscent(font.Style) / font.FontFamily.GetEmHeight(font.Style);
+                    Ui.Draw(g, f.Value, font, Color.White, x, baseline - asc);
+                    Ui.Draw(g, f.Label, Ui.Text(13 * s), Ui.OnDeepDim, x, 70 * s);
+                    x += w + (f.Big ? 52 : 40) * s;
+                }
+                Ui.Draw(g, advice, Ui.Text(14 * s), Color.White, Pad * s, 158 * s, (W - 2 * Pad) * s);
+            }
+            bool has = rec != null && rec.HasDesktop;
+            SpeedRuler.Draw(g, new RectangleF(Pad * s, 232 * s, (W - 2 * Pad) * s, 60 * s), s, CurrentLevel, has ? rec.DpiLow : 0, has ? rec.DpiHigh : 0, has ? rec.Dpi : 0);
+        }
+
+        // ---- 设置 ----
+        static double Num(string s) { double v; return double.TryParse(s.Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) && v > 0 ? v : 0; }
+
+        void SaveInputs()
+        {
+            if (loading) return;
+            double newDpi = Num(dpi.Box.Text);
+            if (newDpi < 100 || newDpi > 32000) newDpi = Store.Dpi;      // 还没输完，先沿用旧值
+            if (newDpi != Store.Dpi && Store.Monitor.Running)
+            {
+                // 监测中的档位是按旧 DPI 算的，DPI 变了就不能混在一起
+                loading = true; dpi.Box.Text = Store.Dpi.ToString("0"); loading = false;
+                UiDialog.Tell(this, "监测中不能修改 DPI", "各档速度是按现在的 DPI 算的。要换 DPI，请先停止日常监测。");
+                return;
+            }
+            Store.Dpi = newDpi; Store.Game = ((Game)game.Selected).Name; Store.Sens = Num(sens.Box.Text); Store.CustomCm = Num(cm.Box.Text);
+            Store.Save(); Arrange(); RefreshView();
+        }
+
+        void MeasureDpi()
+        {
+            using (var f = new RulerForm(Mouse)) if (f.ShowDialog(this) == DialogResult.OK) dpi.Box.Text = f.Dpi.ToString("0");
+        }
+
+        static bool AutoStart
+        {
+            get { using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) return k != null && k.GetValue("DpiFinder") != null; }
+            set
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+                    if (value) k.SetValue("DpiFinder", "\"" + Application.ExecutablePath + "\" --tray"); else k.DeleteValue("DpiFinder", false);
+            }
+        }
+
+        /// <summary>用户原来的指针设置（监测期间系统里是临时值）。</summary>
+        double CurrentLevel { get { return Store.Dpi * Units.Multiplier(Store.Original != null ? Store.Original.Speed : Native.PointerSpeed); } }
+        bool UserAccel { get { return Store.Original != null ? Store.Original.Accel[2] != 0 : Native.AccelOn; } }
+
+        // ---- 测试 ----
+        internal ArenaForm RunTest(TestMode mode)
+        {
+            double[] levels = Fps.Levels;
+            if (mode == TestMode.Desktop)
+            {
+                var d = ShortTest.Analyse(Store.Desktop);
+                levels = ShortTest.DesktopLevels(d != null ? d.Best : CurrentLevel);
+            }
+            var data = mode == TestMode.Desktop ? Store.Desktop : Store.Fps;
+            Monitor.Suspended = true;
+            var arena = new ArenaForm(mode, Store.Dpi, levels, Mouse, round => { data.AddRange(round); Store.Save(); });
+            arena.FormClosed += delegate
+            {
+                Monitor.Suspended = false;
+                if (!string.IsNullOrEmpty(arena.MouseId)) Store.MouseId = arena.MouseId;
+                if (arena.Paths.Count > 0) paths[mode] = arena.Paths;
+                bool done = arena.State == ArenaForm.Phase.Done;
+                arena.Dispose(); Store.Save(); RefreshView(); ShowMain();
+                if (done) ShowDetails(mode == TestMode.Fps ? "FPS 瞄准" : "桌面点击");
+            };
+            arena.Show();
+            return arena;
+        }
+
+        void ToggleMonitor()
+        {
+            if (Monitor.Running) { Monitor.Stop(); return; }
+            // 有没做完的数据就接着做
+            if (Store.Monitor.Arms.Count > 0 && Store.Days.Count > 0 && !Store.Monitor.Announced
+                && Store.Days.All(d => Math.Abs(d.Level - Store.Dpi * Units.Multiplier(d.Speed)) < 1)
+                && UiDialog.Ask(this, "接着上次继续吗？", "上次的监测数据还在，可以接着积累。选“重新开始”会清空这些数据。", "接着监测", "重新开始"))
+            { Monitor.Start(null); return; }
+
+            var s = ShortTest.Analyse(Store.Desktop);
+            if (s == null) { UiDialog.Tell(this, "先做一次桌面点击测试", "日常监测会在桌面测试给出的范围内比较，所以要先测一次。"); return; }
+            var arms = DailyPlan.Arms(Store.Dpi, s.Best, s.RangeLow, s.RangeHigh);
+            if (arms.Count < 2)
+            {
+                UiDialog.Tell(this, "请先调高鼠标 DPI", "按现在的 DPI，Windows 调不出足够多的速度档位。请把鼠标调到 " + Units.RoundDpi(s.Best * 1.5) + " DPI 左右，并更新右侧的数字。");
+                return;
+            }
+            string msg = "每天随机换一档指针速度，都在你的合适区间附近。\n\n"
+                + "只统计点击前的鼠标移动，每天存一组汇总数字。不记录键盘、窗口和屏幕内容，不联网。\n\n"
+                + "遇到全屏游戏会自动暂停。停止或退出后，恢复你原来的设置。"
+                + (UserAccel ? "\n\n期间会临时关闭“提高指针精确度”，否则各档无法比较。" : "")
+                + (arms.Max() > 10 ? "\n\n部分档位会让指针跳像素。先把鼠标调到 " + Units.RoundDpi(Store.Dpi * Units.Multiplier(arms.Max())) + " DPI 以上再开始，结果更准。" : "");
+            if (UiDialog.Ask(this, "开始日常监测？", msg, "开始监测", "取消")) Monitor.Start(arms);
+        }
+
+        // ---- 展示 ----
+        internal void RefreshView()
+        {
+            var g = Game.Find(Store.Game);
+            sens.Visible = g.Plays; cm.Visible = g.Custom;
+            double edpi = Store.Dpi * Store.Sens;
+            derivedWarn = UserAccel;
+            derived = UserAccel ? "请在 Windows 里关闭“提高指针精确度”"
+                : g.Yaw > 0 && Store.Sens > 0 ? string.Format("eDPI {0:0.#}，转一圈 {1:0.0} cm", edpi, Units.Cm360(edpi, g.Yaw))
+                : string.Format("Windows 指针速度 {0} / 20，相当于 {1:0} DPI", Store.Original != null ? Store.Original.Speed : Native.PointerSpeed, CurrentLevel);
+
+            status[0] = Describe(Store.Desktop); status[1] = g.Plays ? Describe(Store.Fps) : "先在右边选择游戏";
+            int days = Store.Days.Count(d => d.Valid);
+            status[2] = Monitor.Running ? Monitor.Status ?? "监测中" : days > 0 ? "已停止，有 " + days + " 天数据" : "还没开始";
+            fpsButton.Enabled = g.Plays;
+            monitorButton.Text = Monitor.Running ? "停止" : "开始"; monitorButton.Look = Monitor.Running ? Look.Quiet : Look.Primary;
+            tray.Text = Monitor.Running ? "DPI Finder：监测中" : "DPI Finder";
+            rec = Recommendation.Build(Store, CurrentLevel, Screen.PrimaryScreen.Bounds.Width);
+            ShowAdvice(rec, g);
+            details.Visible = Store.Desktop.Count + Store.Fps.Count > 0; firstTest.Visible = figures.Count == 0;
+            Invalidate(true);
+        }
+
+        static string Describe(List<BlockRecord> b)
+        {
+            int n = RoundsOf(b);
+            return n == 0 ? "还没测" : n < ShortTest.MinRounds ? "再测一次，结果才可靠" : "已测 " + n + " 轮";
+        }
+
+        void ShowAdvice(Recommendation r, Game g)
+        {
+            figures.Clear();
+            if (!r.HasDesktop && !r.HasFps) { kicker = "DPI Finder"; advice = "约 6 分钟。不用改鼠标设置，程序会自己模拟不同的速度。"; return; }
+            bool sure = (!r.HasDesktop || r.DesktopReliable) && (!r.HasFps || r.FpsReliable);
+            var a = new List<string>();
+            if (r.HasDesktop)
+            {
+                figures.Add(new Figure { Label = "鼠标 DPI", Value = r.Dpi.ToString("0"), Big = true });
+                a.Add(string.Format("{0}{1}表明，有 {2:0}% 的把握它与你的最快速度相差不到 5%。Windows 指针速度请设为 10。",
+                    r.KeepDesktop ? "桌面速度不用改。" : "", r.FromDaily ? "日常监测" : "桌面测试", Math.Min(99, r.DpiConfidence * 100)));
+            }
+            if (g.Plays && r.Cm360 > 0)
+            {
+                if (r.Edpi > 0)
+                {
+                    figures.Add(new Figure { Label = "游戏灵敏度", Value = r.Sens.ToString("0.###"), Big = true });
+                    figures.Add(new Figure { Label = "eDPI", Value = r.Edpi.ToString("0.#") });
+                }
+                figures.Add(new Figure { Label = "转一圈", Value = r.Cm360.ToString("0.0") + " cm", Big = r.Edpi <= 0 });
+                double useDpi = r.HasDesktop ? r.Dpi : Store.Dpi;
+                a.Add(!r.HasFps ? "游戏灵敏度已按新 DPI 换算，瞄准手感不变。"
+                    : useDpi < r.MinDpi ? string.Format("DPI 低于 {0} 时准星会跳像素，可以把 DPI 翻倍，同时把游戏灵敏度减半。", Units.RoundDpi(r.MinDpi))
+                    : r.FpsAtEdge ? "瞄准成绩在测试范围的边缘最好，请以此为起点按手感微调。"
+                    : string.Format("瞄准时转一圈 {0:0} 到 {1:0} cm 都合适{2}。", r.CmLow, r.CmHigh, r.KeepFps ? "，游戏灵敏度不用改" : ""));
+            }
+            kicker = figures.Count == 0 ? "DPI Finder" : sure ? "你的方案" : "初步方案，再测一次会更准";
+            advice = figures.Count == 0 ? "先做桌面点击测试，约 6 分钟。" : string.Join("\n", a);
+        }
+
+        internal void ShowDetails() { ShowDetails(rec != null && rec.FromDaily ? "日常监测" : null); }
+
+        void ShowDetails(string tab)
+        {
+            Dictionary<double, List<PointF[]>> p;
+            var views = new List<ResultView>
+            {
+                ResultView.FromShort("桌面点击", "等效 DPI（越靠右越快）", Store.Desktop, CurrentLevel, l => l.ToString("0") + " DPI", true, paths.TryGetValue(TestMode.Desktop, out p) ? p : null),
+                ResultView.FromShort("FPS 瞄准", "转一圈的距离（越靠右越快）", Store.Fps, FpsLevel(), l => (360 / l).ToString("0") + " cm", false, paths.TryGetValue(TestMode.Fps, out p) ? p : null),
+                ResultView.FromDaily(Store.Days, CurrentLevel),
+            }.Where(v => v != null).ToList();
+            if (views.Count > 0) new ResultForm(views, tab) { Icon = Icon }.Show(this);
+        }
+
+        double FpsLevel()
+        {
+            var g = Game.Find(Store.Game);
+            double c = g.Custom ? Store.CustomCm : g.Yaw > 0 && Store.Sens > 0 ? Units.Cm360(Store.Dpi * Store.Sens, g.Yaw) : 0;
+            return c > 0 ? 360 / c : 0;
+        }
+
+        void ClearData()
+        {
+            if (!UiDialog.Ask(this, "清除全部数据？", "所有测试成绩和监测数据都会删除，无法恢复。", "清除", "取消")) return;
+            if (Monitor.Running) Monitor.Stop();
+            Store.Desktop.Clear(); Store.Fps.Clear(); Store.Days.Clear(); Store.Monitor = new MonitorState(); Store.MouseId = ""; paths.Clear();
+            Store.Save(); RefreshView();
+        }
+
+        // ---- 窗口与托盘 ----
+        protected override void SetVisibleCore(bool value)
+        {
+            if (startHidden && !IsHandleCreated) { CreateHandle(); value = false; }
+            base.SetVisibleCore(value);
+        }
+
+        internal void ShowMain() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Program.ShowMessage) ShowMain();
+            base.WndProc(ref m);
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            // 监测中点关闭按钮只收进托盘；关机、注销时正常退出并恢复设置
+            if (e.CloseReason == CloseReason.UserClosing && !exiting && Monitor.Running)
+            {
+                e.Cancel = true; Hide();
+                if (!toldTray) { toldTray = true; tray.ShowBalloonTip(5000, Text, "监测继续在后台进行。要退出请右键托盘图标。", ToolTipIcon.Info); }
+                return;
+            }
+            Monitor.Dispose(); tray.Visible = false; tray.Dispose(); Mouse.Dispose();
+            base.OnFormClosing(e);
+        }
+    }
+}

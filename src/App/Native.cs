@@ -1,0 +1,147 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+
+namespace DpiFinder
+{
+    static class Native
+    {
+        [StructLayout(LayoutKind.Sequential)] public struct RAWINPUTDEVICE { public ushort UsagePage, Usage; public uint Flags; public IntPtr Target; }
+        [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+        [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+
+        [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] d, uint n, uint size);
+        [DllImport("user32.dll")] public static extern uint GetRawInputData(IntPtr h, uint cmd, IntPtr data, ref uint size, uint header);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetRawInputDeviceInfoW")] public static extern uint GetRawInputDeviceInfo(IntPtr dev, uint cmd, StringBuilder data, ref uint size);
+        [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool SpiGet(uint a, uint u, ref int v, uint f);
+        [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool SpiSet(uint a, uint u, IntPtr v, uint f);
+        [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] static extern bool SpiArr(uint a, uint u, int[] v, uint f);
+        [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+
+        // 第四个参数为 0：只对本次登录生效，不写入注册表。即使程序崩溃，注销或重启后也会恢复原样
+        public static int PointerSpeed
+        {
+            get { int v = 10; SpiGet(0x70, 0, ref v, 0); return v; }
+            set
+            {
+#if DEBUG
+                SpiSet(0x71, (uint)value, new IntPtr(value), 0);   // Wine 从第二个参数取值，仅测试时兼容
+#else
+                SpiSet(0x71, 0, new IntPtr(value), 0);
+#endif
+            }
+        }
+        public static int[] PointerAccel
+        {
+            get { var v = new int[3]; SpiArr(3, 0, v, 0); return v; }
+            set { SpiArr(4, 0, value, 0); }
+        }
+        public static bool AccelOn { get { return PointerAccel[2] != 0; } }
+
+        /// <summary>前台是别的程序的全屏窗口（多半是游戏或视频）。</summary>
+        public static bool FullscreenAppActive()
+        {
+            int state;
+            if (SHQueryUserNotificationState(out state) == 0 && state == 3) return true;
+            IntPtr h = GetForegroundWindow();
+            uint pid; RECT r;
+            if (h == IntPtr.Zero || !GetWindowRect(h, out r)) return false;
+            GetWindowThreadProcessId(h, out pid);
+            if (pid == Process.GetCurrentProcess().Id) return false;
+            var name = new StringBuilder(64);
+            GetClassName(h, name, 64);
+            string c = name.ToString();
+            if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd") return false;
+            var rect = Rectangle.FromLTRB(r.L, r.T, r.R, r.B);
+            return rect.Contains(Screen.FromHandle(h).Bounds) && !IsMaximized(h);
+        }
+        [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+        [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+        static bool IsMaximized(IntPtr h) { return IsZoomed(h) && (GetWindowLong(h, -16) & 0x00C00000) == 0x00C00000; }
+    }
+
+    struct MouseEventRaw
+    {
+        public double Time; public int Dx, Dy; public ushort Buttons; public IntPtr Device; public bool Absolute;
+        public bool LeftDown { get { return (Buttons & 1) != 0; } }
+        public bool LeftUp { get { return (Buttons & 2) != 0; } }
+        public bool Other { get { return (Buttons & ~3) != 0; } }
+    }
+
+    /// <summary>
+    /// 通过 Raw Input 读取鼠标的原始计数，不受 Windows 指针速度和加速影响。
+    /// 只登记鼠标，不接收键盘，也不使用钩子或注入。
+    /// </summary>
+    sealed class RawMouse : NativeWindow, IDisposable
+    {
+        public event Action<MouseEventRaw> Input;
+        static readonly Stopwatch Clock = Stopwatch.StartNew();
+        static readonly uint HeaderSize = (uint)(8 + 2 * IntPtr.Size);
+        readonly IntPtr buffer = Marshal.AllocHGlobal(256);
+        readonly Dictionary<IntPtr, string> names = new Dictionary<IntPtr, string>();
+        public static double Now { get { return Clock.Elapsed.TotalMilliseconds; } }
+
+        public RawMouse()
+        {
+            CreateHandle(new CreateParams { Caption = "DpiFinderInput" });
+            Register(0x100, Handle);   // RIDEV_INPUTSINK：窗口不在前台时也接收
+        }
+
+        static void Register(uint flags, IntPtr target)
+        {
+            var d = new[] { new Native.RAWINPUTDEVICE { UsagePage = 1, Usage = 2, Flags = flags, Target = target } };
+            if (!Native.RegisterRawInputDevices(d, 1, (uint)Marshal.SizeOf(typeof(Native.RAWINPUTDEVICE))) && flags != 1)
+                throw new System.ComponentModel.Win32Exception();
+        }
+
+        /// <summary>鼠标型号标识（VID/PID），用来忽略触控板和其他鼠标。</summary>
+        public string DeviceId(IntPtr dev)
+        {
+            string id;
+            if (names.TryGetValue(dev, out id)) return id;
+            uint n = 0;
+            Native.GetRawInputDeviceInfo(dev, 0x20000007, null, ref n);
+            var sb = new StringBuilder((int)n + 1);
+            if (n > 0) Native.GetRawInputDeviceInfo(dev, 0x20000007, sb, ref n);
+            var parts = sb.ToString().Split('#');
+            id = parts.Length > 1 ? parts[1].Split('&').Length > 1 ? parts[1].Split('&')[0] + "&" + parts[1].Split('&')[1] : parts[1] : "";
+            return names[dev] = id;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0xFF)
+            {
+                uint size = 256;
+                uint got = Native.GetRawInputData(m.LParam, 0x10000003, buffer, ref size, HeaderSize);
+                if (got != uint.MaxValue && Marshal.ReadInt32(buffer) == 0)
+                {
+                    int o = (int)HeaderSize;
+                    var e = new MouseEventRaw
+                    {
+                        Time = Now,
+                        Device = Marshal.ReadIntPtr(buffer, 8),
+                        Absolute = (Marshal.ReadInt16(buffer, o) & 1) != 0,
+                        Buttons = (ushort)Marshal.ReadInt16(buffer, o + 4),
+                        Dx = Marshal.ReadInt32(buffer, o + 12),
+                        Dy = Marshal.ReadInt32(buffer, o + 16),
+                    };
+                    var h = Input;
+                    if (h != null) h(e);
+                }
+            }
+            base.WndProc(ref m);
+        }
+
+        public void Dispose() { Register(1, IntPtr.Zero); DestroyHandle(); Marshal.FreeHGlobal(buffer); }
+    }
+}

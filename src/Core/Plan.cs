@@ -1,0 +1,191 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace DpiFinder
+{
+    public sealed class Game
+    {
+        public string Name; public double Yaw;   // 灵敏度为 1 时每个鼠标计数转动的角度
+        public Game(string n, double y) { Name = n; Yaw = y; }
+        public override string ToString() { return Name; }
+
+        public static readonly Game[] All =
+        {
+            new Game("不玩 FPS 游戏", 0),
+            new Game("CS2 / CS:GO", 0.022), new Game("Valorant", 0.07),
+            new Game("Apex Legends", 0.022), new Game("守望先锋 2", 0.0066),
+            new Game("其他（填写 cm/360）", 0),
+        };
+        public static Game Find(string name) { return All.FirstOrDefault(g => g.Name == name) ?? All[0]; }
+        public bool Plays { get { return this != All[0]; } }
+        public bool Custom { get { return this == All[All.Length - 1]; } }
+    }
+
+    /// <summary>速度单位换算。cm360 = 360° × 2.54 / (DPI × 灵敏度 × yaw)。</summary>
+    public static class Units
+    {
+        public const double Turn = 360 * 2.54;
+        public static double Cm360(double edpi, double yaw) { return Turn / (edpi * yaw); }
+        public static double Edpi(double cm360, double yaw) { return Turn / (cm360 * yaw); }
+
+        /// <summary>每个计数转动的角度不超过屏幕中心一个像素所需的最低 DPI。</summary>
+        public static double MinDpi(double cm360, int screenWidth)
+        {
+            double pixel = Math.Atan(Math.Tan(Fps.Fov / 2 * Math.PI / 180) / (screenWidth / 2.0)) * 180 / Math.PI;
+            return Turn / (cm360 * pixel);
+        }
+
+        // Windows 指针速度 1-20 对应的倍率（关闭“提高指针精确度”时）
+        static readonly double[] Mult = { 0, 1 / 32.0, 1 / 16.0, .125, .25, .375, .5, .625, .75, .875, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5 };
+        public static double Multiplier(int speed) { return Mult[Math.Max(1, Math.Min(20, speed))]; }
+        public static int NearestSpeed(double multiplier)
+        {
+            return Enumerable.Range(1, 20).OrderBy(i => Math.Abs(Math.Log(Mult[i] / multiplier))).First();
+        }
+        public static double RoundDpi(double v) { return Math.Max(50, Math.Round(v / 50) * 50); }
+    }
+
+    public static class Fps
+    {
+        public const double Fov = 103;                 // 水平视野
+        public static readonly double[] Levels = new double[] { 80, 57, 40, 28, 20, 14 }.Select(cm => 360 / cm).ToArray();
+    }
+
+    /// <summary>短测试的档位与分析。</summary>
+    public static class ShortTest
+    {
+        public const int Rounds = 3;
+        public const int MinRounds = 6;     // 只测一次（3 轮）时误报“可靠”的风险偏高，见 tests
+
+        /// <summary>档位取自固定的等比刻度（每档 √2 倍），所以换了中心值的多次测试也能合并。</summary>
+        public static double[] DesktopLevels(double centre)
+        {
+            int k = (int)Math.Round(Math.Log(centre / 100) / Math.Log(Math.Sqrt(2)));
+            k = Math.Max(k, 3);
+            return Enumerable.Range(k - 2, 6).Select(i => Math.Round(100 * Math.Pow(2, i / 2.0))).ToArray();
+        }
+
+        public static Decision Analyse(IList<BlockRecord> blocks)
+        {
+            var rounds = blocks.Select(b => b.Round).Distinct().ToList();
+            var d = Stats.Decide(blocks.Select(b => new Unit
+            {
+                Level = b.Level,
+                Y = b.LogTime,
+                Preference = (b.Feel == 2 ? 2 : 1) / (1 + b.Corrections),
+                // 每轮一个哑变量，排除越练越熟和疲劳
+                Nuisance = rounds.Skip(1).Select(r => r == b.Round ? 1.0 : 0).ToArray(),
+            }).ToList());
+            if (d != null) { d.Outside = d.EdgeRisk > 0.2; d.Preliminary = rounds.Count < MinRounds; }
+            return d;
+        }
+    }
+
+    /// <summary>日常监测：随机区组设计，一天一档。</summary>
+    public static class DailyPlan
+    {
+        public const int Washout = 60;      // 每天换速度后先丢弃的移动次数
+        public const int MinMoves = 60;     // 一天至少要有这么多有效移动
+        public const int MaxDays = 21;
+
+        /// <summary>在建议值两侧各取一档，最多三档。</summary>
+        public static List<int> Arms(double dpi, double best, double low, double high)
+        {
+            double r = Math.Max(1.2, Math.Min(1.5, Math.Sqrt(high / low)));
+            return new[] { best / r, best, best * r }.Select(e => Units.NearestSpeed(e / dpi)).Distinct().OrderBy(v => v).ToList();
+        }
+
+        public static Decision Analyse(IList<DayRecord> days)
+        {
+            var valid = days.Where(d => d.Valid).ToList();
+            if (valid.Count == 0) return null;
+            // 用天内斜率扣除距离的影响：不同日子点击的远近不一样
+            double sxy = valid.Sum(d => d.SumDT - d.SumD * d.SumT / d.N), sxx = valid.Sum(d => d.SumDD - d.SumD * d.SumD / d.N);
+            double slope = sxx > 0 ? sxy / sxx : 0, meanD = valid.Sum(d => d.SumD) / valid.Sum(d => d.N);
+            int arms = valid.Select(d => d.Level).Distinct().Count();
+            bool trend = valid.Count >= arms + 3;
+            double mid = (valid.Count - 1) / 2.0;
+            return Stats.Decide(valid.Select((d, i) => new Unit
+            {
+                Level = d.Level,
+                Y = d.SumT / d.N - slope * (d.SumD / d.N - meanD),
+                Preference = 1 / (1 + d.Corrections / d.N),
+                Nuisance = trend ? new[] { i - mid } : new double[0],
+            }).ToList());
+        }
+
+        /// <summary>每档至少两天且把握够大，或到了天数上限。</summary>
+        public static bool Finished(IList<DayRecord> days, Decision d)
+        {
+            var valid = days.Where(x => x.Valid).ToList();
+            if (valid.Count >= MaxDays) return true;
+            return d != null && d.Reliable && valid.Count >= 6 && valid.GroupBy(x => x.Level).All(g => g.Count() >= 2);
+        }
+
+        /// <summary>取下一天的档位。每个区组包含所有档各一次、顺序随机；明显较差的档不再安排。</summary>
+        public static int Next(Store s, Random rnd)
+        {
+            var m = s.Monitor;
+            if (m.Queue.Count == 0)
+            {
+                var d = Analyse(s.Days);
+                bool enough = s.Days.Count(x => x.Valid) >= 2 * m.Arms.Count;
+                var keep = m.Arms.Where(a => !enough || d == null || d.ProbAt(s.Dpi * Units.Multiplier(a)) >= 0.05).ToList();
+                if (keep.Count < 2) keep = m.Arms;
+                m.Queue = keep.OrderBy(_ => rnd.Next()).ToList();
+            }
+            int next = m.Queue[0];
+            m.Queue.RemoveAt(0);
+            return next;
+        }
+    }
+
+    /// <summary>综合各项结果得出的最终设置。</summary>
+    public sealed class Recommendation
+    {
+        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, DesktopReliable, FpsReliable, FpsAtEdge;
+        public double Dpi, DpiLow, DpiHigh, DpiConfidence;
+        public double Cm360, CmLow, CmHigh, FpsConfidence, Edpi, Sens, MinDpi;
+
+        /// <param name="current">当前等效 DPI（DPI × Windows 倍率）</param>
+        public static Recommendation Build(Store s, double current, int screenWidth)
+        {
+            var r = new Recommendation();
+            var shortTest = ShortTest.Analyse(s.Desktop);
+            var daily = DailyPlan.Analyse(s.Days);
+            r.FromDaily = daily != null && DailyPlan.Finished(s.Days, daily);
+            var d = r.FromDaily ? daily : shortTest;
+            double gameDpi = s.Dpi;
+            if (d != null)
+            {
+                r.HasDesktop = true; r.DesktopReliable = d.Reliable;
+                r.KeepDesktop = Keep(d, current);
+                r.Dpi = Units.RoundDpi(r.KeepDesktop ? current : d.Best);
+                r.DpiLow = Units.RoundDpi(d.RangeLow); r.DpiHigh = Units.RoundDpi(d.RangeHigh);
+                r.DpiConfidence = d.ProbAt(r.KeepDesktop ? current : d.Best);
+                gameDpi = r.Dpi;
+            }
+            var game = Game.Find(s.Game);
+            double yaw = game.Yaw, cm = 0;
+            if (game.Custom && s.CustomCm > 0) { cm = s.CustomCm; if (s.Sens > 0) yaw = Units.Turn / (cm * s.Dpi * s.Sens); }
+            else if (yaw > 0 && s.Sens > 0) cm = Units.Cm360(s.Dpi * s.Sens, yaw);
+            var f = ShortTest.Analyse(s.Fps);
+            if (f != null)
+            {
+                r.HasFps = true; r.FpsReliable = f.Reliable; r.FpsAtEdge = f.Outside;
+                r.KeepFps = cm > 0 && Keep(f, 360 / cm);
+                r.Cm360 = r.KeepFps ? cm : 360 / f.Best;
+                r.FpsConfidence = f.ProbAt(360 / r.Cm360);
+                r.CmLow = 360 / f.RangeHigh; r.CmHigh = 360 / f.RangeLow;
+                r.MinDpi = Units.MinDpi(r.Cm360, screenWidth);
+            }
+            else r.Cm360 = cm;   // 没测过 FPS 时，换 DPI 后保持原来的手感
+            if (r.Cm360 > 0 && yaw > 0) { r.Edpi = Units.Edpi(r.Cm360, yaw); r.Sens = r.Edpi / gameDpi; }
+            return r;
+        }
+
+        // 现在的速度已经足够好就不建议改，免得为测量误差重新适应；结论还不可靠时更不该轻易改
+        static bool Keep(Decision d, double current) { return d.ProbAt(current) >= (d.Reliable ? 0.7 : 0.5); }
+    }
+}
