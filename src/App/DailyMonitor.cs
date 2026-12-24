@@ -103,6 +103,9 @@ namespace DpiFinder
             store.Save();
         }
 
+#if DEBUG
+        internal void TickNow() { Tick(); }
+#endif
         void Tick()
         {
             if (Suspended || Native.FullscreenAppActive())

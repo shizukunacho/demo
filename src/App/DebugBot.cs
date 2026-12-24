@@ -31,12 +31,33 @@ namespace DpiFinder
             main.Shown += delegate
             {
                 var t = new Timer { Interval = 800 };   // 等主窗口焦点稳定，和真人点按钮的时机一致
-                t.Tick += delegate { t.Stop(); if (what == "script") Script(main, args[i + 2]); else if (what == "details") main.ShowDetails(); else if (what == "daily") Daily(main); else if (what == "turn") Turn(main); else if (what == "bench") Bench(main); else if (what == "game") Listen(main); else if (what == "flood") Flood(main, args[i + 2] == "fps" ? TestMode.Fps : TestMode.Desktop); else if (what == "crash") { main.Monitor.Start(new[] { 8, 12, 14 }.ToList()); After(4000, () => { throw new InvalidOperationException("测试用的错误"); }); } else if (what == "quit") { main.RunTest(TestMode.Fps); After(2500, main.Quit); } else Test(main, what == "fps" ? TestMode.Fps : TestMode.Desktop); };
+                t.Tick += delegate { t.Stop(); if (what == "script") Script(main, args[i + 2]); else if (what == "details") main.ShowDetails(); else if (what == "daily") Daily(main); else if (what == "turn") Turn(main); else if (what == "bench") Bench(main); else if (what == "game") Listen(main); else if (what == "flood") Flood(main, args[i + 2] == "fps" ? TestMode.Fps : TestMode.Desktop); else if (what == "crash") { main.Monitor.Start(new[] { 8, 12, 14 }.ToList()); After(4000, () => { throw new InvalidOperationException("测试用的错误"); }); } else if (what == "soak") Soak(main); else if (what == "quit") { main.RunTest(TestMode.Fps); After(2500, main.Quit); } else Test(main, what == "fps" ? TestMode.Fps : TestMode.Desktop); };
                 t.Start();
             };
         }
 
         [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+
+        /// <summary>常驻检查：快进 10 万次定时检查（约 2.3 天），比较前后的句柄、画图对象和内存。之后保持监测，由外部脚本量 CPU 占用。</summary>
+        static void Soak(MainForm main)
+        {
+            main.Monitor.Start(new[] { 8, 10, 12 }.ToList());
+            Func<string> use = () =>
+            {
+                using (var p = System.Diagnostics.Process.GetCurrentProcess())
+                    return string.Format("{0} {1} {2} {3}", p.HandleCount, GetGuiResources(p.Handle, 0), GetGuiResources(p.Handle, 1), GC.GetTotalMemory(true) / 1024);
+            };
+            for (int k = 0; k < 2000; k++) main.Monitor.TickNow();       // 先预热
+            string before = use(); double t0 = RawMouse.Now; int peak = 0;
+            for (int k = 0; k < 100000; k++)
+            {
+                main.Monitor.TickNow();
+                if (k % 5000 == 0) using (var p = System.Diagnostics.Process.GetCurrentProcess()) peak = Math.Max(peak, p.HandleCount);
+            }
+            double each = (RawMouse.Now - t0) / 100000;
+            System.IO.File.WriteAllText("soak.txt", string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0} {1} {2} {3:0.000}", before, use(), peak, each));
+        }
+        [DllImport("user32.dll")] static extern int GetGuiResources(IntPtr process, int kind);
 
         static void After(int ms, Action a) { var t = new Timer { Interval = ms }; t.Tick += delegate { t.Stop(); a(); }; t.Start(); }
 

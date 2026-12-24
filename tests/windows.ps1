@@ -9,6 +9,10 @@ Add-Type 'using System.Runtime.InteropServices; public static class Spi {
   public static void SetSpeed(int v) { Put(0x71, 0, (System.IntPtr)v, 0); }
   [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, System.IntPtr e);
   public static void Click() { mouse_event(2, 0, 0, 0, System.IntPtr.Zero); mouse_event(4, 0, 0, 0, System.IntPtr.Zero); }
+  [StructLayout(LayoutKind.Sequential)] struct Input { public int Type, Dx, Dy; public uint Data, Flags, Time; public System.IntPtr Extra; }
+  // 每毫秒发 8 个移动，相当于 8000 Hz 的鼠标，返回发出的个数
+  public static int Flood(int ms) { var w = System.Diagnostics.Stopwatch.StartNew(); int n = 0;
+    while (w.ElapsedMilliseconds < ms) { if (n >= w.Elapsed.TotalMilliseconds * 8) { System.Threading.Thread.SpinWait(100); continue; } mouse_event(1, n++ / 400 % 2 == 0 ? 1 : -1, 0, 0, System.IntPtr.Zero); } return n; }
   public static void Move(int x) { mouse_event(1, x, 0, 0, System.IntPtr.Zero); }
   [DllImport("kernel32.dll")] static extern System.IntPtr OpenProcess(uint a, bool i, int p);
   [DllImport("advapi32.dll")] static extern bool OpenProcessToken(System.IntPtr p, uint a, out System.IntPtr t);
@@ -141,6 +145,19 @@ Check ([Spi]::Speed() -eq 7 -and $null -eq (Read-Data).Original) "speed chosen a
 $r = (Get-ItemProperty $run).DpiFinder
 Check ($r -eq "`"$release`" --tray") "start with Windows follows the moved program: $r"
 End $p; Remove-ItemProperty $run DpiFinder; [Spi]::SetSpeed($before)
+
+# 3a. 常驻三周也不能越用越慢：句柄、画图对象、内存不增长，后台占用很低
+[Spi]::SetSpeed(9); Seed '{"Dpi":800}'; Remove-Item soak.txt -ErrorAction Ignore
+$p = Start-Process $debug '--bot soak' -PassThru
+for ($t = 0; $t -lt 90 -and !(Test-Path soak.txt); $t += 2) { Start-Sleep 2 }
+Start-Sleep 2; $c = if (Test-Path soak.txt) { Get-Content soak.txt } else { 'none' }; $n = @($c -split ' ' | ForEach-Object { [double]$_ })
+if ($n.Count -eq 10) {
+  Check ($n[4] -le $n[0] + 20 -and $n[5] -le $n[1] + 5 -and $n[6] -le $n[2] + 5 -and $n[7] -le $n[3] + 500) "100000 background checks: handles $($n[0]) to $($n[4]) (peak $($n[8])), GDI $($n[1]) to $($n[5]), windows $($n[2]) to $($n[6]), memory $($n[3]) to $($n[7]) KB, $($n[9]) ms each"
+  $p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds; Start-Sleep 10; $p.Refresh(); $idle = ($p.TotalProcessorTime.TotalMilliseconds - $a) / 100
+  $p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds; $sent = [Spi]::Flood(5000); $p.Refresh(); $busy = ($p.TotalProcessorTime.TotalMilliseconds - $a) / 50
+  Check ($idle -lt 1 -and $busy -lt 25) ("monitoring in the background: {0:0.0}% of one core when idle, {1:0.0}% while an 8000 Hz mouse moves ({2} events in 5 s)" -f $idle, $busy, $sent)
+} else { Check $false "background checks finished: $c" }
+End $p; [Spi]::SetSpeed(9)
 
 # 3b. 监测中途出错：先恢复指针速度再提示。测试进行中从托盘退出：正常结束，不报错
 $err = "$env:LOCALAPPDATA/DpiFinder/error.txt"; Remove-Item $err -ErrorAction Ignore
