@@ -76,7 +76,7 @@ Check ($r -like '38.10 cm*') "turning inside another program's window: $r"
 $r = In-Game { [Spi]::StartNormal("`"$debug`" --bot game", "$PWD") }
 $q = Get-Process DpiFinder -ErrorAction Ignore; $level = if ($q) { [Spi]::Elevated($q[0].Id) } else { 'not running' }
 Check ($level -eq 'integrity 0x2000') "app started without admin rights: $level"
-Note "app without admin rights, game with admin rights: $r"
+Check ($r -eq '0.00 cm, 0 counts received') "without admin rights nothing is received from an admin window, as the hint says: $r"
 $q | Stop-Process -Force -ErrorAction Ignore
 
 # 2. 两种测试都能完整做完

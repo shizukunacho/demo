@@ -22,11 +22,12 @@ namespace DpiFinder
         public double[] Prob;             // 与最佳速度相差不到 5% 的概率
         public int Lo, Hi;                // 合适区间的首末档
         public double Best;               // 建议速度
+        public double Need = Stats.Reliable;   // 达到多少把握才算可靠
         public double Confidence;         // 建议速度与最佳相差不到 5% 的概率
         public double EdgeRisk;           // 首档或末档明显优于中间各档的概率
         public bool Preliminary;          // 数据太少，只能算初步结果
         public bool Outside;              // 最好的一档就在测试范围边缘，真正的最佳值可能在范围外
-        public bool Reliable { get { return Confidence >= Stats.Reliable && !Outside && !Preliminary; } }
+        public bool Reliable { get { return Confidence >= Need && !Outside && !Preliminary; } }
         /// <summary>Outside 时，真正的最佳值在更快还是更慢的方向。</summary>
         public bool Faster { get { return Best > Math.Sqrt(Levels[0] * Levels[Levels.Length - 1]); } }
         public bool EdgeLow { get { return Lo == 0; } }
@@ -82,8 +83,9 @@ namespace DpiFinder
                 return r;
             }).ToArray();
             // 同一天内的几段共享当天的状态。这部分波动占多大比例并不知道，逐个尝试，按数据支持的程度加权
-            var groups = units.Select((u, n) => n).Where(n => units[n].Group != null).GroupBy(n => units[n].Group).Select(g => g.ToArray()).Where(g => g.Length > 1).ToArray();
-            var fits = (groups.Length == 0 ? new[] { 0.0 } : new[] { 0, .25, .5, 1, 2, 4, 8 }).Select(ratio => new Fit(rows, units, groups, ratio, L, P, df)).ToArray();
+            // 只有一段的日子也带着当天的状态，波动比段内大，不能漏掉
+            var groups = units.Select((u, n) => n).Where(n => units[n].Group != null).GroupBy(n => units[n].Group).Select(g => g.ToArray()).ToArray();
+            var fits = (groups.All(g => g.Length < 2) ? new[] { 0.0 } : new[] { 0, .25, .5, 1, 2, 4, 8 }).Select(ratio => new Fit(rows, units, groups, ratio, L, P, df)).ToArray();
             double bestLog = fits.Max(f => f.Log), total = fits.Sum(f => Math.Exp(f.Log - bestLog));
             var prior = new double[L, L];
             for (int i = 0; i < L; i++)

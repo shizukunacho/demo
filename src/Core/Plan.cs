@@ -147,6 +147,8 @@ namespace DpiFinder
         public const int Washout = 60;      // 每天换速度后先丢弃的移动次数
         public const int MinMoves = 60;     // 一天至少要有这么多有效移动
         public const int MaxDays = 21;
+        // 只比较三档，最佳点可能落在两档之间，把握会略偏高，所以门槛比短测试高一点
+        public const double Reliable = 0.96;
         public const int Periods = 2;       // 一天最多测两档：同一天内比较，当天状态的好坏会抵消
         public const int SwitchMoves = 100; // 一段至少有这么多有效移动，才会在休息后换到下一档
 
@@ -170,7 +172,7 @@ namespace DpiFinder
             var second = valid.Select((d, i) => i > 0 && valid[i - 1].Date == d.Date).ToList();
             bool trend = dates.Count >= arms + 3, later = second.Count(v => v) >= 3 && dates.Count >= 3;
             double mid = (dates.Count - 1) / 2.0;
-            return Stats.Decide(valid.Select((d, i) => new Unit
+            var decision = Stats.Decide(valid.Select((d, i) => new Unit
             {
                 Level = d.Level,
                 Y = d.SumT / d.N - slope * (d.SumD / d.N - meanD),
@@ -178,6 +180,8 @@ namespace DpiFinder
                 Nuisance = (trend ? new[] { dates.IndexOf(d.Date) - mid } : new double[0]).Concat(later ? new[] { second[i] ? .5 : -.5 } : new double[0]).ToArray(),
                 Group = d.Date,
             }).ToList());
+            if (decision != null) decision.Need = Reliable;
+            return decision;
         }
 
         /// <summary>每档至少两段，并且连续三天算出来都可靠，或到了天数上限。每天都查一次，只看一天容易碰巧过线。</summary>
