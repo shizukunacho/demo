@@ -188,10 +188,10 @@ namespace DpiFinder
                     Ui.Draw(g, f.Label, Ui.Text(13 * s), Ui.OnDeepDim, x, 70 * s);
                     x += w + (f.Big ? 52 : 40) * s;
                 }
-                Ui.Draw(g, advice, Ui.Text(14 * s), Color.White, Pad * s, 158 * s, (W - 2 * Pad) * s);
+                Ui.Draw(g, advice, Ui.Text(14 * s), Color.White, Pad * s, 156 * s, (W - 2 * Pad) * s);
             }
             bool has = rec != null && rec.HasDesktop;
-            SpeedRuler.Draw(g, new RectangleF(Pad * s, 232 * s, (W - 2 * Pad) * s, 60 * s), s, CurrentLevel, has ? rec.DpiLow : 0, has ? rec.DpiHigh : 0, has ? rec.Dpi : 0);
+            SpeedRuler.Draw(g, new RectangleF(Pad * s, 238 * s, (W - 2 * Pad) * s, 60 * s), s, CurrentLevel, has ? rec.DpiLow : 0, has ? rec.DpiHigh : 0, has ? rec.Level : 0);
         }
 
         // ---- 设置 ----
@@ -347,9 +347,10 @@ namespace DpiFinder
                 figures.Add(new Figure { Label = "鼠标 DPI", Value = r.Dpi.ToString("0"), Big = true });
                 // 把握只对测过的档位成立，最佳速度可能在范围外、或只测了一次时不能报这个数字
                 a.Add(r.DesktopAtEdge ? Beyond(both ? "桌面点击和瞄准" : "桌面点击", r.DesktopFaster)
-                    : r.DesktopPreliminary ? (r.KeepDesktop ? "现在的桌面速度可以先不改。" : "可以先用这个 DPI。") + "只测了一次，再测一次才能算出把握。Windows 指针速度请设为 10。"
-                    : string.Format("{0}{1}有 {2:0}% 的把握：用这个 DPI，点击用时与你的最好水平相差不到 5%。Windows 指针速度请设为 10。",
-                    r.KeepDesktop ? "桌面速度不用改。" : "", r.FromDaily ? "日常监测" : "桌面测试", Math.Min(99, r.DpiConfidence * 100)));
+                    : r.DesktopPreliminary ? (r.KeepDesktop ? "现在的桌面速度可以先不改。" : "可以先用这个 DPI，Windows 指针速度设为 10。") + "只测了一次，再测一次才能算出把握。"
+                    : string.Format("{0}{1}有 {2:0}% 的把握：{3}点击用时与你的最好水平相差不到 5%。{4}",
+                    !r.KeepDesktop ? "" : Math.Abs(r.Level - r.Dpi) < 1 ? "桌面速度不用改。" : "桌面速度不用改，Windows 指针速度也保持现在这样。", r.FromDaily ? "日常监测" : "桌面测试", Math.Min(99, r.DpiConfidence * 100),
+                    r.KeepDesktop ? "" : "用这个 DPI，", r.KeepDesktop ? "" : "Windows 指针速度请设为 10。"));
             }
             if (g.Plays && r.Cm360 > 0)
             {
@@ -360,12 +361,15 @@ namespace DpiFinder
                 }
                 figures.Add(new Figure { Label = "转一圈", Value = r.Cm360.ToString("0.0") + " cm", Big = r.Edpi <= 0 });
                 double useDpi = r.HasDesktop ? r.Dpi : Store.Dpi;
-                if (!both) a.Add(!r.HasFps ? "游戏灵敏度已按新 DPI 换算，瞄准手感不变。"
-                    : useDpi < r.MinDpi ? string.Format("DPI 低于 {0} 时准星会跳像素，可以把 DPI 翻倍，同时把游戏灵敏度减半。", Units.RoundDpi(r.MinDpi))
+                if (!both) a.Add(!r.HasFps ? useDpi == Store.Dpi ? "还没测 FPS 瞄准，先保持现在的游戏灵敏度。" : "游戏灵敏度已按新 DPI 换算，瞄准手感不变。"
+                    : useDpi < r.MinDpi ? string.Format("DPI 低于 {0} 时准星会跳像素。可以把 DPI 翻倍，游戏灵敏度减半{1}，手感不变。", Units.RoundDpi(r.MinDpi), !r.HasDesktop || Math.Abs(r.Level - r.Dpi) < 1 ? "，Windows 指针速度设为 6" : "")
                     : r.FpsAtEdge ? r.FpsAtLimit ? "瞄准时，程序能测的最" + (r.FpsFaster ? "快" : "慢") + "一档成绩最好。请以此为起点按手感微调。" : Beyond("瞄准", r.FpsFaster)
                     : string.Format("瞄准时转一圈 {0:0} 到 {1:0} cm 都合适{2}。", r.CmLow, r.CmHigh, !r.KeepFps ? "" : Math.Abs(r.Sens - Store.Sens) < 0.0005 || r.Edpi <= 0 ? "，现在的手感不用改"
                         : "。现在的手感不用改，但换 DPI 后要把灵敏度改为 " + r.Sens.ToString("0.###")));
             }
+            if (r.HasDesktop && !r.DesktopAtEdge && r.Others.Length > 0)
+                a.Add(string.Format("鼠标没有 {0} 这一档时，用 {1} 也合适{2}。", r.Dpi, string.Join(" 或 ", r.Others),
+                    g.Plays && r.Edpi > 0 ? "，游戏灵敏度相应设为 " + string.Join(" 或 ", r.Others.Select(q => (r.Edpi / q).ToString("0.###"))) : ""));
             kicker = figures.Count == 0 ? "DPI Finder" : sure ? "你的方案" : "初步方案，再测一次会更准";
             advice = figures.Count == 0 ? "先做桌面点击测试，约 6 分钟。" : string.Join("\n", a);
         }

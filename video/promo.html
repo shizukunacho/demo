@@ -159,7 +159,7 @@ function end(t) {
   line(t, 37.7, 43, "DPI Finder", W / 2, 590, num(170), C.deep, "center");
   line(t, 38, 43, "找到适合你的鼠标速度", W / 2, 700, zh(64), C.deep, "center");
   const b = back(p(t, 38.6, 39)); if (b > 0) { const beat = 1 + .025 * Math.max(0, 1 - ((t - 39) % 1) * 5) * (t > 39); g.save(); g.translate(W / 2, 830); g.scale(b * beat, b * beat); box(-270, -58, 540, 116, 58, C.deep); text("下载 DpiFinder.exe", 0, 17, zh(46), "#fff", "center"); g.restore(); }
-  line(t, 39.2, 43, "不到 120 KB　　不用安装　　Windows 10 / 11", W / 2, 965, zh(36, 500), C.deep, "center");
+  line(t, 39.2, 43, "约 120 KB　　不用安装　　Windows 10 / 11", W / 2, 965, zh(36, 500), C.deep, "center");
 }
 
 async function render(t) {

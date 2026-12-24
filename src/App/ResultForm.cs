@@ -142,7 +142,8 @@ namespace DpiFinder
             y += Ui.Draw(g, d.Outside ? "你可能适合更" + (d.Faster ? "快" : "慢") + "的速度" : d.Lo == d.Hi && d.RangeHigh / d.RangeLow < 1.05 ? Rough(d.Best) + maybe + "最适合你" : (v.IsDpi ? Rough(d.RangeLow) + " 到 " + Rough(d.RangeHigh) : Rough(d.RangeHigh) + " 到 " + Rough(d.RangeLow)) + (maybe == " " ? " 都" : maybe) + "适合你", Ui.Text(28 * s, true), Ui.Ink, x, y) + 6 * s;
             y += Ui.Draw(g, d.Outside ? "测过的速度里，" + Rough(d.Best) + " 附近用时最短。"
                 : v.Unsure != null ? "目前 " + Rough(d.Best) + " 附近用时最短。" + v.Unsure
-                : string.Format("建议从 {0} 开始，有 {1:0}% 的把握，用时与你的最好水平相差不到 5%。", Rough(d.Best), Math.Min(99, d.Confidence * 100)), Ui.Text(15 * s), Ui.Dim, x, y, w) + 16 * s;
+                : v.Current > 0 && Recommendation.Keep(d, v.Current) ? string.Format("现在的速度不用改，有 {0:0}% 的把握，用时与你的最好水平相差不到 5%。", Math.Min(99, d.ProbAt(v.Current) * 100))
+                : string.Format("建议从 {0} 开始，有 {1:0}% 的把握，用时与你的最好水平相差不到 5%。", v.IsDpi ? Recommendation.Settle(d) + " DPI" : Rough(d.Best), Math.Min(99, d.ProbAt(v.IsDpi ? Recommendation.Settle(d) : d.Best) * 100)), Ui.Text(15 * s), Ui.Dim, x, y, w) + 16 * s;
             foreach (var n in v.Notes) y += Ui.Draw(g, n, Ui.Text(14 * s), Ui.Ink, x, y, w) + 8 * s;
 
             y += 22 * s;

@@ -224,7 +224,10 @@ namespace DpiFinder
     public sealed class Recommendation
     {
         public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, DesktopReliable, DesktopPreliminary, FpsReliable, FpsAtEdge, FpsAtLimit, FpsFaster, DesktopAtEdge, DesktopFaster;
-        public double Dpi, DpiLow, DpiHigh, DpiConfidence;
+        public double Dpi, Level, DpiLow, DpiHigh, DpiConfidence;      // Dpi：鼠标要设的值；Level：桌面上的等效速度
+        public double[] Others = new double[0];                        // 鼠标调不到 Dpi 时，同样合适的常见档位
+        // 很多鼠标没有驱动软件，只能在这些档位里切换。其中 Everywhere 几乎每只鼠标都有
+        static readonly double[] Common = { 400, 800, 1200, 1600, 2400, 3200, 6400 }, Everywhere = { 400, 800, 1600, 3200 };
         public double Cm360, CmLow, CmHigh, FpsConfidence, Edpi, Sens, MinDpi;
 
         /// <param name="current">当前等效 DPI（DPI × Windows 倍率）</param>
@@ -240,9 +243,16 @@ namespace DpiFinder
             {
                 r.HasDesktop = true; r.DesktopReliable = d.Reliable; r.DesktopPreliminary = d.Preliminary; r.DesktopAtEdge = d.Outside; r.DesktopFaster = d.Faster;
                 r.KeepDesktop = Keep(d, current);
-                r.Dpi = Units.RoundDpi(r.KeepDesktop ? current : d.Best);
+                double best = Settle(d);
+                r.Level = r.KeepDesktop ? current : best;
+                r.Dpi = r.KeepDesktop ? s.Dpi : best;       // 不用改时，DPI 和指针速度都保持原样
                 r.DpiLow = Units.RoundDpi(d.RangeLow); r.DpiHigh = Units.RoundDpi(d.RangeHigh);
-                r.DpiConfidence = d.ProbAt(r.KeepDesktop ? current : d.Best);
+                r.DpiConfidence = d.ProbAt(r.Level);
+                if (!r.KeepDesktop && !Everywhere.Contains(r.Dpi))
+                {
+                    var fine = Common.Where(q => q != r.Dpi && d.ProbAt(q) >= 0.5).ToList();
+                    r.Others = fine.Where(q => q < r.Dpi).OrderByDescending(q => q).Take(1).Concat(fine.Where(q => q > r.Dpi).Take(1)).ToArray();
+                }
                 gameDpi = r.Dpi;
             }
             var game = Game.Find(s.Game);
@@ -258,13 +268,20 @@ namespace DpiFinder
                 r.FpsConfidence = f.ProbAt(360 / r.Cm360);
                 r.CmLow = 360 / f.RangeHigh; r.CmHigh = 360 / f.RangeLow;
                 r.MinDpi = Units.MinDpi(r.Cm360, screenWidth);
+                r.Others = r.Others.Where(q => q >= r.MinDpi).ToArray();
             }
             else r.Cm360 = cm;   // 没测过 FPS 时，换 DPI 后保持原来的手感
             if (r.Cm360 > 0 && yaw > 0) { r.Edpi = Units.Edpi(r.Cm360, yaw); r.Sens = r.Edpi / gameDpi; }
             return r;
         }
 
+        /// <summary>要推荐的 DPI。常见档位的把握只差一点（1% 以内）时直接推荐它，更容易设置。</summary>
+        public static double Settle(Decision d)
+        {
+            return Common.Where(q => d.ProbAt(q) >= d.ProbAt(d.Best) - 0.01).OrderBy(q => Math.Abs(Math.Log(q / d.Best))).DefaultIfEmpty(Units.RoundDpi(d.Best)).First();
+        }
+
         // 现在的速度已经足够好就不建议改，免得为测量误差重新适应；结论还不可靠时更不该轻易改
-        static bool Keep(Decision d, double current) { return d.ProbAt(current) >= (d.Reliable ? 0.7 : 0.5); }
+        public static bool Keep(Decision d, double current) { return d.ProbAt(current) >= (d.Reliable ? 0.7 : 0.5); }
     }
 }

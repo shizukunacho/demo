@@ -98,7 +98,16 @@ static class Program
         var rnd = new Random(3);
         s2.Desktop = Blocks(rnd, ShortTest.DesktopLevels(800), v => Loss(v, 1600, .25, .25), 9, 0.01, 0.05);
         var rec = Recommendation.Build(s2, 800, 1920);
-        Check(!rec.KeepDesktop && rec.Dpi > 1200 && Near(rec.Sens * rec.Dpi, 800, 1), "建议 " + rec.Dpi + " DPI 时游戏灵敏度为 " + rec.Sens.ToString("0.###"));
+        Check(!rec.KeepDesktop && rec.Dpi == 1600 && Near(rec.Sens * rec.Dpi, 800, 1), "建议 " + rec.Dpi + " DPI 时游戏灵敏度为 " + rec.Sens.ToString("0.###"));
+
+        // 现在的速度已经合适、但指针速度不是默认值时，不能让用户改 DPI
+        var s4 = new Store { Dpi = 800, Game = "CS2 / CS:GO", Sens = 1, Desktop = Blocks(rnd, ShortTest.DesktopLevels(800), v => Loss(v, 1200, .25, .25), 9, 0.01, 0.05) };
+        var keep = Recommendation.Build(s4, 1200, 1920);
+        Check(keep.KeepDesktop && keep.Dpi == 800 && keep.Level == 1200 && Near(keep.Sens, 1, 1e-9) && keep.Others.Length == 0, "速度已合适时，DPI、指针速度和游戏灵敏度都不变");
+        // 优先推荐常见档位，并给出鼠标没有这一档时的替代
+        s4.Desktop = Blocks(rnd, ShortTest.DesktopLevels(800), v => Loss(v, 1230, .1, .1), 9, 0.01, 0.05);
+        var swap = Recommendation.Build(s4, 400, 1920);
+        Check(!swap.KeepDesktop && swap.Dpi == 1200 && swap.Others.SequenceEqual(new double[] { 800, 1600 }), $"最佳约 1230 时推荐 {swap.Dpi}，没有这一档时可用 {string.Join("、", swap.Others)}");
 
         // 日常监测：同一天的两段必须是不同的档，各档出现次数接近
         var s3 = new Store { Dpi = 1600 }; s3.Monitor.Arms = new List<int> { 4, 6, 8 }; bool differ = true; var used = new List<int>();
