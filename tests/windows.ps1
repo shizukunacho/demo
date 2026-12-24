@@ -7,6 +7,15 @@ Add-Type 'using System.Runtime.InteropServices; public static class Spi {
   public static int Speed() { int v = 0; SystemParametersInfo(0x70, 0, ref v, 0); return v; }
   [DllImport("user32.dll", EntryPoint="SystemParametersInfoW")] static extern bool Put(uint a, uint u, System.IntPtr v, uint f);
   public static void SetSpeed(int v) { Put(0x71, 0, (System.IntPtr)v, 0); }
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, System.IntPtr e);
+  public static void Click() { mouse_event(2, 0, 0, 0, System.IntPtr.Zero); mouse_event(4, 0, 0, 0, System.IntPtr.Zero); }
+  public static void Move(int x) { mouse_event(1, x, 0, 0, System.IntPtr.Zero); }
+  [DllImport("kernel32.dll")] static extern System.IntPtr OpenProcess(uint a, bool i, int p);
+  [DllImport("advapi32.dll")] static extern bool OpenProcessToken(System.IntPtr p, uint a, out System.IntPtr t);
+  [DllImport("advapi32.dll")] static extern bool GetTokenInformation(System.IntPtr t, int c, byte[] b, int n, out int r);
+  public static string Elevated(int pid) { System.IntPtr t; int n; var b = new byte[64];
+    if (!OpenProcessToken(OpenProcess(0x1000, false, pid), 8, out t) || !GetTokenInformation(t, 25, b, 64, out n)) return "unknown";
+    return "integrity 0x" + System.BitConverter.ToInt32(b, n - 4).ToString("X"); }      // 0x2000 普通，0x3000 管理员
   public static void SetAccel(int a, int b, int c) { Arr(4, 0, new[] { a, b, c }, 0); }
   public static string Accel() { var v = new int[3]; Arr(3, 0, v, 0); return string.Join(",", v); } }'
 $debug = Resolve-Path src/bin/Debug/net48/DpiFinder.exe
@@ -41,6 +50,22 @@ $p = Start-Process $debug '--bot turn' -PassThru; Start-Sleep 14; Shot 'turn'; E
 $c = if (Test-Path turn.txt) { Get-Content turn.txt } else { 'none' }
 Check ($c -eq '38.10') "one full turn measured as $c cm (expected 38.10)"
 
+# 1c. 在另一个程序的全屏窗口里转圈，输入由外部发送。先同样权限，再让本程序用普通权限、“游戏”用管理员权限
+Set-Content game.ps1 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = "None"; WindowState = "Maximized"; TopMost = $true; Text = "game" }; [void]$f.ShowDialog()'
+function In-Game($start) {
+  Remove-Item game.txt -ErrorAction Ignore; & $start; Start-Sleep 6
+  $g = Start-Process powershell '-NoProfile -ExecutionPolicy Bypass -File game.ps1' -PassThru -WindowStyle Hidden; Start-Sleep 5
+  [Spi]::Click(); Start-Sleep 1      # 第一下只是切到“游戏”
+  for ($turn = 0; $turn -lt 3; $turn++) { [Spi]::Click(); Start-Sleep -Milliseconds 200; if ($turn -lt 2) { for ($k = 0; $k -lt 120; $k++) { [Spi]::Move(100); Start-Sleep -Milliseconds 5 } } }
+  Start-Sleep 1; Shot "game-$($script:shot++)"; End $g
+  if (Test-Path game.txt) { Get-Content game.txt } else { 'app did not start' } }
+$script:shot = 1
+$r = In-Game { $script:p = Start-Process $debug '--bot game' -PassThru }; End $p
+Check ($r -like '38.10 cm*') "turning inside another program's window: $r"
+$r = In-Game { runas /trustlevel:0x20000 "$debug --bot game" | Out-Null }
+$q = Get-Process DpiFinder -ErrorAction Ignore; Note "app without admin rights ($(if ($q) { [Spi]::Elevated($q[0].Id) } else { 'not running' })), game with admin rights: $r"
+$q | Stop-Process -Force -ErrorAction Ignore
+
 # 2. 两种测试都能完整做完
 foreach ($m in 'desktop', 'fps') {
   Seed '{"Dpi":800,"Game":"CS2 / CS:GO","Sens":1.2}'
@@ -68,8 +93,11 @@ $p = Start-Process $debug '--bot daily' -PassThru; Start-Sleep 5
 $d = Read-Data; $during = [Spi]::Speed()
 Check ($before -eq 9 -and $during -ne 9 -and $d.Days[0].Speed -eq $during -and [Spi]::Accel() -eq '0,0,0') "monitoring applied speed $during (planned $($d.Days[0].Speed)), accel $([Spi]::Accel())"
 Check ($d.Original.Speed -eq $before) "original speed $before saved as $($d.Original.Speed)"
-Shot 'daily'; Start-Sleep 40; End $p
+Shot 'daily'
+for ($t = 0; $t -lt 150 -and @($d.Days).Count -lt 2; $t += 2) { Start-Sleep 2; $d = Read-Data }
+Start-Sleep 3; $second = [Spi]::Speed(); End $p
 $d = Read-Data; $o = $d.Original
+Check (@($d.Days).Count -eq 2 -and $d.Days[0].Date -eq $d.Days[1].Date -and $d.Days[1].Speed -ne $during -and $second -eq $d.Days[1].Speed) "after a break the same day went on with speed $second (first was $during)"
 Check ($d.Days[0].N -gt 0) "monitoring recorded $($d.Days[0].N) moves after skipping $($d.Days[0].Skipped)"
 Note "after killing the app: speed $([Spi]::Speed()), accel $([Spi]::Accel()), saved original $($o.Speed)"
 $d.Monitor.Running = $false; $d.Original = @{ Speed = $before; Accel = @($accel -split ',' | ForEach-Object { [int]$_ }) }

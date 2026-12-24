@@ -136,17 +136,17 @@ function result(t) {
   line(t, 29.4, 33, "DPI、游戏灵敏度、eDPI，一次算好。", W / 2, 150, zh(80), C.sun, "center");
   text("画面为示例数据", W - 50, 56, zh(24, 400), C.onDim, "right");
 }
-const days = [1, 0, 2, 0, 2, 1, 2, 1, 0];
+const days = [[1, 0], [2, 1], [0, 2], [1, 2], [0, 1]];      // 每天两档
 function daily(t) {
   fill(C.field);
   line(t, 33.1, 37, "想更有把握，就让它陪你用一到三周。", 130, 220, zh(80), C.ink);
-  line(t, 33.6, 37, "每天随机换一档速度，用你的真实操作来验证。", 130, 310, zh(42, 400), C.dim);
-  days.forEach((d, i) => {
-    const u = back(p(t, 33.9 + i * .14, 34.35 + i * .14)), h = [190, 270, 350][d], x = 130 + i * 187;
-    box(x, 820 - h * u, 160, Math.max(1, h * u), 16, [C.mint, C.accent, C.deep][d]);
-    text("第 " + (i + 1) + " 天", x + 80, 870, zh(28, 400), C.dim, "center", clamp(u));
-  });
-  line(t, 34.6, 37, "柱子高低表示当天的速度", 1786, 980, zh(28, 400), C.dim, "right");
+  line(t, 33.6, 37, "每天随机换一两档速度，用你的真实操作来验证。", 130, 310, zh(42, 400), C.dim);
+  days.forEach((pair, i) => pair.forEach((d, k) => {
+    const n = 2 * i + k, u = back(p(t, 33.9 + n * .13, 34.35 + n * .13)), h = [190, 270, 350][d], x = 130 + i * 342 + k * 146;
+    box(x, 820 - h * u, 134, Math.max(1, h * u), 16, [C.mint, C.accent, C.deep][d]);
+    if (!k) text("第 " + (i + 1) + " 天", x + 140, 870, zh(28, 400), C.dim, "center", clamp(u));
+  }));
+  line(t, 34.6, 37, "柱子高低表示当时的速度", 1786, 980, zh(28, 400), C.dim, "right");
   line(t, 35.4, 37, "不联网，不记录键盘。", 130, 985, zh(48), C.accent);
 }
 function end(t) {
@@ -159,7 +159,7 @@ function end(t) {
   line(t, 37.7, 43, "DPI Finder", W / 2, 590, num(170), C.deep, "center");
   line(t, 38, 43, "找到适合你的鼠标速度", W / 2, 700, zh(64), C.deep, "center");
   const b = back(p(t, 38.6, 39)); if (b > 0) { const beat = 1 + .025 * Math.max(0, 1 - ((t - 39) % 1) * 5) * (t > 39); g.save(); g.translate(W / 2, 830); g.scale(b * beat, b * beat); box(-270, -58, 540, 116, 58, C.deep); text("下载 DpiFinder.exe", 0, 17, zh(46), "#fff", "center"); g.restore(); }
-  line(t, 39.2, 43, "约 100 KB　　不用安装　　Windows 10 / 11", W / 2, 965, zh(36, 500), C.deep, "center");
+  line(t, 39.2, 43, "约 110 KB　　不用安装　　Windows 10 / 11", W / 2, 965, zh(36, 500), C.deep, "center");
 }
 
 async function render(t) {

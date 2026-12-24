@@ -95,6 +95,22 @@ static class Program
         s2.Desktop = Blocks(rnd, ShortTest.DesktopLevels(800), v => Loss(v, 1600, .25, .25), 9, 0.01, 0.05);
         var rec = Recommendation.Build(s2, 800, 1920);
         Check(!rec.KeepDesktop && rec.Dpi > 1200 && Near(rec.Sens * rec.Dpi, 800, 1), "建议 " + rec.Dpi + " DPI 时游戏灵敏度为 " + rec.Sens.ToString("0.###"));
+
+        // 日常监测：同一天的两段必须是不同的档，各档出现次数接近
+        var s3 = new Store { Dpi = 1600 }; s3.Monitor.Arms = new List<int> { 4, 6, 8 }; bool differ = true; var used = new List<int>();
+        for (int k = 0; k < 60; k++) { int x = DailyPlan.Next(s3, rnd), y = DailyPlan.Next(s3, rnd, x); differ &= x != y; used.Add(x); used.Add(y); }
+        var counts = s3.Monitor.Arms.Select(z => used.Count(u => u == z)).ToArray();
+        Check(differ && counts.Max() - counts.Min() <= 2, "同一天的两段不重复，各档次数均衡：" + string.Join("、", counts));
+
+        // 每天状态差别很大（30%），但同一天内比较时会抵消
+        var paired = new List<Unit>(); var arms = new[] { 600.0, 800, 1200 };
+        for (int k = 0; k < 9; k++)
+        {
+            double state = .3 * Stats.Gauss(rnd);
+            foreach (int q in new[] { k % 3, (k + 1) % 3 }) paired.Add(new Unit { Level = arms[q], Y = 7 + Loss(arms[q], 800, .5, .3) + state + .015 * Stats.Gauss(rnd), Nuisance = new double[0], Preference = 1, Group = "" + k });
+        }
+        var with = Stats.Decide(paired); foreach (var u in paired) u.Group = null; var without = Stats.Decide(paired);
+        Check(with.Reliable && Near(with.Best, 800, 100) && !without.Reliable, $"当天状态的影响被抵消：把握 {with.Confidence:P0}，不处理时 {without.Confidence:P0}");
     }
 
     // 真实规律：最佳点两侧各有平台，超出后按 L 形上升（ln 用时）
@@ -197,37 +213,55 @@ static class Program
             }
             if (noise < .06) Check(good >= .9, "发挥稳定时，测两次后每类用户都有 90% 以上得到够好的建议：最低 " + good.ToString("P1"));
         }
-        foreach (double noise in new[] { .05, .10 })
+        // 日间波动里有一部分是当天共有的状态，其余每段各不相同。真实比例未知，所以最后加一个最不利的假设：毫无共享，也常常没机会换第二档
+        double severe = 0, hard = 0;
+        foreach (var (noise, shared, chance) in new[] { (.05, .5, .8), (.10, .5, .8), (.10, 0, .6) })
         {
-            Console.WriteLine("\n日常监测模拟（3 档、每天 300 次有效移动、日间波动 " + noise.ToString("P0") + "，按程序的停止规则）");
+            bool worstCase = shared == 0; double top = 0;
+            Console.WriteLine($"\n日常监测模拟：3 档，每天 360 次移动，波动 {noise:P0}，其中当天共有 {shared:P0}，{chance:P0} 的日子能换第二档，按程序的停止规则");
             Console.WriteLine("用户类型\t平均天数\t建议真的够好\t程序自称的把握\t判为可靠\t误判为可靠");
             foreach (var (name, f) in new (string, Func<double, double>)[] { ("山峰,800", v => Loss(v, 800, .12, .08)), ("偏快半档", v => Loss(v, 1000, .12, .08)), ("偏慢半档", v => Loss(v, 640, .12, .08)),
                 ("尖峰,1000", v => Cliff(v, 1000, 0, .12, .12)), ("最佳在档外", v => Loss(v, 1600, .12, .08)), ("几乎没差别", v => Loss(v, 800, .02, .02)) })
             {
-                var res = new (bool ok, double conf, bool rel)[200]; long days = 0;
+                var res = new (bool ok, double conf, bool rel)[200]; long days = 0; int bad = 0;
                 Parallel.For(0, res.Length, i =>
                 {
-                    var r = new Random(i * 104729 + 5);
+                    var r = new Random(i * 104729 + 5); int day = 0;
                     var s = new Store { Dpi = 1600 }; s.Monitor.Arms = DailyPlan.Arms(1600, 800, 566, 1131);
                     Decision d = null;
-                    while (!DailyPlan.Finished(s.Days, d))
+                    for (; !DailyPlan.Finished(s.Days, d); d = DailyPlan.Analyse(s.Days), day++)
                     {
-                        int arm = DailyPlan.Next(s, r); double lv = 1600 * Units.Multiplier(arm), day = noise * Stats.Gauss(r), farther = .3 * Stats.Gauss(r);
-                        var rec = new DayRecord { Date = "" + s.Days.Count, Speed = arm, Level = lv };
-                        for (int k = 0; k < 360; k++)
-                        {
-                            double ld = Math.Log(300) + farther + .7 * Stats.Gauss(r);
-                            rec.Add(Math.Exp(ld), Math.Exp(5 + .25 * ld + f(lv) + day - .003 * s.Days.Count + .35 * Stats.Gauss(r)), new MoveStats());
-                        }
-                        s.Days.Add(rec); d = DailyPlan.Analyse(s.Days);
+                        double state = noise * Math.Sqrt(shared) * Stats.Gauss(r);
+                        int first = DaySegment(s, r, f, day, state, noise * Math.Sqrt(1 - shared), r.NextDouble() < chance ? 160 + r.Next(60) : 360, 0);
+                        if (first < 360) DaySegment(s, r, f, day, state + .03, noise * Math.Sqrt(1 - shared), 360 - first, s.Days.Last().Speed);
                     }
-                    System.Threading.Interlocked.Add(ref days, s.Days.Count);
+                    System.Threading.Interlocked.Add(ref days, day);
                     res[i] = (f(d.Best) <= Math.Log(1.05), d.Confidence, d.Reliable);
+                    if (d.Reliable && f(d.Best) > .08) System.Threading.Interlocked.Increment(ref bad);
                 });
-                Report(name, days / (double)res.Length, res, ref worst);
+                Report(name, days / (double)res.Length, res, ref top); severe = Math.Max(severe, bad / (double)res.Length);
             }
+            if (worstCase) hard = top; else worst = Math.Max(worst, top);
         }
+        Check(severe <= .02 && hard <= .1, $"日常监测里，把明显不好（损失超过 8%）的建议误判为可靠的不超过 2%：最高 {severe:P1}；最不利条件下误判最高 {hard:P1}");
         Check(worst <= .05, "每类用户中，把不够好的建议误判为可靠的都不超过 5%：最高 " + worst.ToString("P1"));
+    }
+
+    /// <summary>一天里的一段：按程序的规则取档，返回用掉的移动次数。</summary>
+    static int DaySegment(Store s, Random r, Func<double, double> f, int day, double state, double own, int moves, int avoid)
+    {
+        var last = s.Days.LastOrDefault(); int arm;
+        if (last != null && !last.Valid && avoid == 0) { arm = last.Speed; s.Days.Remove(last); }      // 前一天最后一段数据太少，同一档重来
+        else arm = DailyPlan.Next(s, r, avoid);
+        double lv = 1600 * Units.Multiplier(arm), shift = own * Stats.Gauss(r), farther = .3 * Stats.Gauss(r);
+        var rec = new DayRecord { Date = "" + day, Speed = arm, Level = lv };
+        for (int k = 0; k < moves; k++)
+        {
+            double ld = Math.Log(300) + farther + .7 * Stats.Gauss(r);
+            rec.Add(Math.Exp(ld), Math.Exp(5 + .25 * ld + f(lv) + state + shift - .003 * day + .35 * Stats.Gauss(r)), new MoveStats());
+        }
+        s.Days.Add(rec);
+        return moves;
     }
 
     static void Report(string name, double n, (bool ok, double conf, bool rel)[] r, ref double worst)

@@ -4,13 +4,14 @@ using System.Linq;
 
 namespace DpiFinder
 {
-    /// <summary>一个实验单位：短测试里的一组，或日常监测里的一天。</summary>
+    /// <summary>一个实验单位：短测试里的一组，或日常监测里的一段。</summary>
     public sealed class Unit
     {
         public double Level;        // 速度，数值越大越快
         public double Y;            // 平均 ln(用时)
         public double[] Nuisance;   // 要排除的干扰（轮次、练习趋势）
         public double Preference;   // 用时打平时用来取舍，越大越好
+        public string Group;        // 同一组（同一天）的单位共享当天的状态；null 表示互相独立
     }
 
     public sealed class Decision
@@ -73,7 +74,6 @@ namespace DpiFinder
             int L = levels.Length, K = units[0].Nuisance.Length, P = L + K, df = units.Count - P;
             if (L < 2 || df < 1) return null;
 
-            var xtx = new double[P, P]; var xty = new double[P];
             var rows = units.Select(u =>
             {
                 var r = new double[P];
@@ -81,27 +81,10 @@ namespace DpiFinder
                 Array.Copy(u.Nuisance, 0, r, L, K);
                 return r;
             }).ToArray();
-            for (int n = 0; n < rows.Length; n++)
-                for (int i = 0; i < P; i++)
-                {
-                    xty[i] += rows[n][i] * units[n].Y;
-                    for (int j = 0; j < P; j++) xtx[i, j] += rows[n][i] * rows[n][j];
-                }
-            for (int i = 0; i < P; i++) xtx[i, i] += 1e-6;
-            var inv = Invert(xtx);
-            var beta = new double[P];
-            for (int i = 0; i < P; i++) for (int j = 0; j < P; j++) beta[i] += inv[i, j] * xty[j];
-            double rss = 0;
-            for (int n = 0; n < rows.Length; n++)
-            {
-                double e = units[n].Y;
-                for (int i = 0; i < P; i++) e -= rows[n][i] * beta[i];
-                rss += e * e;
-            }
-            rss = Math.Max(rss, df * 1e-4);
-
-            // 消去干扰项后，档位效应的信息矩阵
-            var info = Invert(Sub(inv, L));
+            // 同一天内的几段共享当天的状态。这部分波动占多大比例并不知道，逐个尝试，按数据支持的程度加权
+            var groups = units.Select((u, n) => n).Where(n => units[n].Group != null).GroupBy(n => units[n].Group).Select(g => g.ToArray()).Where(g => g.Length > 1).ToArray();
+            var fits = (groups.Length == 0 ? new[] { 0.0 } : new[] { 0, .25, .5, 1, 2, 4, 8 }).Select(ratio => new Fit(rows, units, groups, ratio, L, P, df)).ToArray();
+            double bestLog = fits.Max(f => f.Log), total = fits.Sum(f => Math.Exp(f.Log - bestLog));
             var prior = new double[L, L];
             for (int i = 0; i < L; i++)
                 for (int j = 0; j < L; j++)
@@ -110,7 +93,6 @@ namespace DpiFinder
                     prior[i, j] = PriorSd * PriorSd * Math.Exp(-o * o / 2) + 100 + (i == j ? 1e-5 : 0); // 100：总体快慢不设限
                 }
             var priorInv = Invert(prior);
-            double level0 = beta.Take(L).Average();
             var weight = Enumerable.Range(0, L).Select(i => (double)units.Count(u => u.Level == levels[i])).ToArray();
             var rnd = new Random(20240607);    // 固定种子，同样的数据总得到同样的结论
             var good = new int[L]; int edge = 0;
@@ -119,13 +101,15 @@ namespace DpiFinder
             var post = new double[L, L]; var chol = new double[L, L]; var draw = new double[L];
             for (int d = 0; d < Draws; d++)
             {
+                var fit0 = fits[0];
+                if (fits.Length > 1) { double u = rnd.NextDouble() * total; foreach (var f in fits) { fit0 = f; u -= Math.Exp(f.Log - bestLog); if (u <= 0) break; } }
                 double chi = 0;
                 for (int i = 0; i < df; i++) { double g = Gauss(rnd); chi += g * g; }
-                double prec = chi / rss;       // 误差方差也不确定，一并抽样
+                double prec = chi / fit0.Rss;       // 误差方差也不确定，一并抽样
                 for (int i = 0; i < L; i++)
                 {
                     double q = 0;
-                    for (int j = 0; j < L; j++) { post[i, j] = prec * info[i, j] + priorInv[i, j]; q += prec * info[i, j] * (beta[j] - level0); }
+                    for (int j = 0; j < L; j++) { post[i, j] = prec * fit0.Info[i, j] + priorInv[i, j]; q += prec * fit0.Info[i, j] * (fit0.Beta[j] - fit0.Mean); }
                     draw[i] = q;
                 }
                 // 后验精度矩阵 = C·Cᵀ。先解 C·u = 右端，再解 Cᵀ·x = u + 标准正态，x 就是一次后验抽样
@@ -171,6 +155,48 @@ namespace DpiFinder
             r2.Best = sw > 0 ? Math.Exp(sx / sw) : levels[top];
             r2.Confidence = r2.ProbAt(r2.Best);
             return r2;
+        }
+
+        /// <summary>给定“当天状态的方差 ÷ 段内方差”之后的广义最小二乘拟合。</summary>
+        sealed class Fit
+        {
+            public readonly double[] Beta; public readonly double[,] Info; public readonly double Rss, Mean, Log;
+
+            public Fit(double[][] rows, IList<Unit> units, int[][] groups, double ratio, int L, int P, int df)
+            {
+                var xtx = new double[P, P]; var xty = new double[P]; double logV = 0;
+                for (int n = 0; n < rows.Length; n++)
+                    for (int i = 0; i < P; i++)
+                    {
+                        xty[i] += rows[n][i] * units[n].Y;
+                        for (int j = 0; j < P; j++) xtx[i, j] += rows[n][i] * rows[n][j];
+                    }
+                if (ratio > 0)
+                    foreach (var g in groups)
+                    {
+                        double c = ratio / (1 + ratio * g.Length), y = g.Sum(n => units[n].Y); var x = new double[P];
+                        foreach (int n in g) for (int i = 0; i < P; i++) x[i] += rows[n][i];
+                        for (int i = 0; i < P; i++) { xty[i] -= c * x[i] * y; for (int j = 0; j < P; j++) xtx[i, j] -= c * x[i] * x[j]; }
+                        logV += Math.Log(1 + ratio * g.Length);
+                    }
+                for (int i = 0; i < P; i++) xtx[i, i] += 1e-6;
+                var inv = Invert(xtx);
+                Beta = new double[P];
+                for (int i = 0; i < P; i++) for (int j = 0; j < P; j++) Beta[i] += inv[i, j] * xty[j];
+                var e = new double[rows.Length];
+                for (int n = 0; n < rows.Length; n++)
+                {
+                    e[n] = units[n].Y;
+                    for (int i = 0; i < P; i++) e[n] -= rows[n][i] * Beta[i];
+                    Rss += e[n] * e[n];
+                }
+                if (ratio > 0) foreach (var g in groups) { double y = g.Sum(n => e[n]); Rss -= ratio / (1 + ratio * g.Length) * y * y; }
+                Rss = Math.Max(Rss, df * 1e-4);
+                Info = Invert(Sub(inv, L));            // 消去干扰项后，档位效应的信息矩阵
+                Mean = Beta.Take(L).Average();
+                var chol = new double[P, P]; Cholesky(xtx, chol, P);
+                Log = -logV / 2 - Enumerable.Range(0, P).Sum(i => Math.Log(chol[i, i])) - df / 2.0 * Math.Log(Rss);
+            }
         }
 
         /// <summary>先降后升的保序回归。只假设“太慢和太快都不会更好”，不假设曲线左右对称。</summary>

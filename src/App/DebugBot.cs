@@ -30,7 +30,7 @@ namespace DpiFinder
             main.Shown += delegate
             {
                 var t = new Timer { Interval = 800 };   // 等主窗口焦点稳定，和真人点按钮的时机一致
-                t.Tick += delegate { t.Stop(); if (what == "script") Script(main, args[i + 2]); else if (what == "details") main.ShowDetails(); else if (what == "daily") Daily(main); else if (what == "turn") Turn(main); else if (what == "bench") Bench(main); else Test(main, what == "fps" ? TestMode.Fps : TestMode.Desktop); };
+                t.Tick += delegate { t.Stop(); if (what == "script") Script(main, args[i + 2]); else if (what == "details") main.ShowDetails(); else if (what == "daily") Daily(main); else if (what == "turn") Turn(main); else if (what == "bench") Bench(main); else if (what == "game") Listen(main); else Test(main, what == "fps" ? TestMode.Fps : TestMode.Desktop); };
                 t.Start();
             };
         }
@@ -141,6 +141,16 @@ namespace DpiFinder
         }
         static double Gauss(Random r) { return Stats.Gauss(r); }
 
+        /// <summary>只打开测量窗口，由外部脚本在另一个程序的窗口里转圈，和真实使用一样。</summary>
+        static void Listen(MainForm main)
+        {
+            var f = new TurnForm(main.Mouse, main.Store.Dpi) { StartPosition = FormStartPosition.CenterScreen }; int all = 0;
+            main.Mouse.Input += e => all += Math.Abs(e.Dx);
+            var t = new Timer { Interval = 300 };
+            t.Tick += delegate { System.IO.File.WriteAllText("game.txt", string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.00} cm, {1} counts received", f.Cm, all)); };
+            f.Shown += delegate { t.Start(); }; f.Show(main);
+        }
+
         /// <summary>不同画面大小下每帧的绘制耗时，对比每帧重新申请画布和重复使用画布。</summary>
         static void Bench(MainForm main)
         {
@@ -178,6 +188,7 @@ namespace DpiFinder
 
         static void Daily(MainForm main)
         {
+            DailyMonitor.BreakMs = 3000;      // 停 3 秒就当作休息过
             main.Monitor.Start(new[] { 8, 10, 12 }.ToList());
             var rnd = new Random(9); Point goal = Point.Empty; int pause = 0, n = 0;
             var pad = new Form { Text = "pad", FormBorderStyle = FormBorderStyle.None, Bounds = new Rectangle(0, 0, 1000, 700), StartPosition = FormStartPosition.Manual, TopMost = true };
@@ -188,7 +199,7 @@ namespace DpiFinder
                 if (pause-- > 0) return;
                 if (goal.IsEmpty) goal = new Point(rnd.Next(60, 940), rnd.Next(60, 640));
                 var c = Cursor.Position; double ex = goal.X - c.X, ey = goal.Y - c.Y;
-                if (Math.Abs(ex) < 4 && Math.Abs(ey) < 4) { Click(); goal = Point.Empty; pause = 5; if (++n == 150) { t.Stop(); pad.Close(); main.Store.Save(); } return; }
+                if (Math.Abs(ex) < 4 && Math.Abs(ey) < 4) { Click(); goal = Point.Empty; pause = ++n % 200 == 0 ? 600 : 5; if (n == 300) { t.Stop(); pad.Close(); main.Store.Save(); } return; }
                 Func<double, int> s = v => (int)(Math.Sign(v) * Math.Max(Math.Abs(v) < 1 ? 0 : 1, Math.Min(80, Math.Abs(v) * .4)));
                 Send(s(ex), s(ey), 1);
             };

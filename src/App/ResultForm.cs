@@ -60,7 +60,7 @@ namespace DpiFinder
             v.Rows = d.Levels.Select(l =>
             {
                 var b = days.Where(x => x.Valid && x.Level == l).ToList(); double n = b.Sum(x => x.N);
-                return new[] { name(l), b.Count.ToString(), n.ToString("0"), Pct(b.Sum(x => x.Overshoot) / n), Pct(b.Sum(x => x.Stall) / n), (b.Sum(x => x.Corrections) / n).ToString("0.0") };
+                return new[] { name(l), DailyPlan.Dates(b).ToString(), n.ToString("0"), Pct(b.Sum(x => x.Overshoot) / n), Pct(b.Sum(x => x.Stall) / n), (b.Sum(x => x.Corrections) / n).ToString("0.0") };
             }).ToList();
             v.Notes.Add("日常使用时程序不知道按钮大小，只能把点击位置当作目标，所以冲过头等数据只适合各档互相比较。");
             return v;

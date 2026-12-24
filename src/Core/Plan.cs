@@ -147,6 +147,8 @@ namespace DpiFinder
         public const int Washout = 60;      // 每天换速度后先丢弃的移动次数
         public const int MinMoves = 60;     // 一天至少要有这么多有效移动
         public const int MaxDays = 21;
+        public const int Periods = 2;       // 一天最多测两档：同一天内比较，当天状态的好坏会抵消
+        public const int SwitchMoves = 100; // 一段至少有这么多有效移动，才会在休息后换到下一档
 
         /// <summary>在建议值两侧各取一档，最多三档。</summary>
         public static List<int> Arms(double dpi, double best, double low, double high)
@@ -163,42 +165,54 @@ namespace DpiFinder
             double sxy = valid.Sum(d => d.SumDT - d.SumD * d.SumT / d.N), sxx = valid.Sum(d => d.SumDD - d.SumD * d.SumD / d.N);
             double slope = sxx > 0 ? sxy / sxx : 0, meanD = valid.Sum(d => d.SumD) / valid.Sum(d => d.N);
             int arms = valid.Select(d => d.Level).Distinct().Count();
-            bool trend = valid.Count >= arms + 3;
-            double mid = (valid.Count - 1) / 2.0;
+            // 干扰项：逐日的熟练趋势；当天第二段是否整体偏慢（疲劳）
+            var dates = valid.Select(d => d.Date).Distinct().ToList();
+            var second = valid.Select((d, i) => i > 0 && valid[i - 1].Date == d.Date).ToList();
+            bool trend = dates.Count >= arms + 3, later = second.Count(v => v) >= 3 && dates.Count >= 3;
+            double mid = (dates.Count - 1) / 2.0;
             return Stats.Decide(valid.Select((d, i) => new Unit
             {
                 Level = d.Level,
                 Y = d.SumT / d.N - slope * (d.SumD / d.N - meanD),
                 Preference = 1 / (1 + d.Corrections / d.N),
-                Nuisance = trend ? new[] { i - mid } : new double[0],
+                Nuisance = (trend ? new[] { dates.IndexOf(d.Date) - mid } : new double[0]).Concat(later ? new[] { second[i] ? .5 : -.5 } : new double[0]).ToArray(),
+                Group = d.Date,
             }).ToList());
         }
 
-        /// <summary>每档至少两天，并且连续两天算出来都可靠，或到了天数上限。每天都查一次，只看一天容易碰巧过线。</summary>
+        /// <summary>每档至少两段，并且连续三天算出来都可靠，或到了天数上限。每天都查一次，只看一天容易碰巧过线。</summary>
         public static bool Finished(IList<DayRecord> days, Decision d)
         {
-            var valid = days.Where(x => x.Valid).ToList();
-            if (valid.Count >= MaxDays) return true;
+            var valid = days.Where(x => x.Valid).ToList(); int n = Dates(days);
+            if (n >= MaxDays) return true;
             if (d == null || !d.Reliable || valid.Count < 6 || valid.GroupBy(x => x.Level).Any(g => g.Count() < 2)) return false;
-            var before = Analyse(valid.Take(valid.Count - 1).ToList());
-            return before != null && before.Reliable;
+            var dates = valid.Select(x => x.Date).Distinct().ToList();
+            return new[] { 1, 2 }.All(back => { var p = Analyse(valid.Where(x => dates.IndexOf(x.Date) < n - back).ToList()); return p != null && p.Reliable; });
         }
 
-        /// <summary>取下一天的档位。每个区组包含所有档各一次、顺序随机；明显较差的档不再安排。</summary>
-        public static int Next(Store s, Random rnd)
+        /// <summary>有有效数据的天数。</summary>
+        public static int Dates(IEnumerable<DayRecord> days) { return days.Where(d => d.Valid).Select(d => d.Date).Distinct().Count(); }
+
+        /// <summary>取下一段的档位。每个区组包含所有档各一次、顺序随机；明显较差的档不再安排。avoid 是当天刚用过的档。</summary>
+        public static int Next(Store s, Random rnd, int avoid = 0)
         {
             var m = s.Monitor;
-            if (m.Queue.Count == 0)
-            {
-                var d = Analyse(s.Days);
-                bool enough = s.Days.Count(x => x.Valid) >= 2 * m.Arms.Count;
-                var keep = m.Arms.Where(a => !enough || d == null || d.ProbAt(s.Dpi * Units.Multiplier(a)) >= 0.05).ToList();
-                if (keep.Count < 2) keep = m.Arms;
-                m.Queue = keep.OrderBy(_ => rnd.Next()).ToList();
-            }
-            int next = m.Queue[0];
-            m.Queue.RemoveAt(0);
+            if (m.Queue.Count == 1 && m.Queue[0] == avoid) { int put = m.Queue[0]; m.Queue.Clear(); Fill(s, rnd); m.Queue.Add(put); }
+            if (m.Queue.Count == 0) Fill(s, rnd);
+            int at = m.Queue.FindIndex(a => a != avoid); if (at < 0) at = 0;
+            int next = m.Queue[at];
+            m.Queue.RemoveAt(at);
             return next;
+        }
+
+        static void Fill(Store s, Random rnd)
+        {
+            var m = s.Monitor;
+            var d = Analyse(s.Days);
+            bool enough = s.Days.Count(x => x.Valid) >= 2 * m.Arms.Count;
+            var keep = m.Arms.Where(a => !enough || d == null || d.ProbAt(s.Dpi * Units.Multiplier(a)) >= 0.05).ToList();
+            if (keep.Count < 2) keep = m.Arms;
+            m.Queue = keep.OrderBy(_ => rnd.Next()).ToList();
         }
     }
 

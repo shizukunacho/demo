@@ -6,20 +6,26 @@ using System.Windows.Forms;
 namespace DpiFinder
 {
     /// <summary>
-    /// 日常监测：每天随机换一档指针速度，统计每次点击前的移动。
-    /// 只保存每天的累计值；轨迹算完就丢弃，不记录位置、窗口或键盘。
+    /// 日常监测：每天随机安排一到两档指针速度，统计每次点击前的移动。
+    /// 第二档等用户休息回来再换，不打断操作。同一天内比较，当天状态的好坏会抵消。
+    /// 只保存每段的累计值；轨迹算完就丢弃，不记录位置、窗口或键盘。
     /// </summary>
     sealed class DailyMonitor : IDisposable
     {
         const double SplitMs = 400;       // 停这么久视为新的一次移动
         const double MinDistance = 50, MaxMs = 3000, MaxPathRatio = 2, MaxDwellMs = 800;
+#if DEBUG
+        internal static double BreakMs = 20 * 60000;      // 自动测试时缩短
+#else
+        const double BreakMs = 20 * 60000;     // 鼠标停这么久算一次休息
+#endif
 
         readonly Store store; readonly RawMouse mouse;
         readonly Timer timer = new Timer { Interval = 2000 };
         readonly Random rnd = new Random();
         readonly List<Sample> buffer = new List<Sample>();
         Action pendingClick; double downAt; Native.POINT downPos;
-        double lastMove; bool applied; int unsaved;
+        double lastMove; bool applied, rested; int unsaved;     // rested：刚休息完，还没换档
         string manualDay;                 // 用户当天手动改过速度，当天不再干预
 
         public event Action<string> Notify;
@@ -56,6 +62,7 @@ namespace DpiFinder
         {
             if (!Running) return;
             mouse.Input -= OnRaw; mouse.Input += OnRaw;
+            lastMove = RawMouse.Now; rested = false;
             timer.Start();
             Tick();
         }
@@ -125,10 +132,20 @@ namespace DpiFinder
                 Apply(speed);
                 Say("今天的指针速度已换好，照常使用就行。为避免先入为主，不告诉你是哪一档。");
             }
+            else if ((rested || RawMouse.Now - lastMove > BreakMs) && day.N >= DailyPlan.SwitchMoves && store.Days.Count(d => d.Date == Today) < DailyPlan.Periods)
+            {
+                int speed = DailyPlan.Next(store, rnd, day.Speed);
+                day = new DayRecord { Date = Today, Speed = speed, Level = store.Dpi * Units.Multiplier(speed) };
+                store.Days.Add(day); store.Save();
+                Apply(speed);
+                Say("趁你休息，换了另一档指针速度，照常使用就行。");
+            }
             else if (!applied) Apply(day.Speed);
+            rested = false;
             if (unsaved >= 20) { unsaved = 0; store.Save(); }
-            int done = store.Days.Count(d => d.Valid);
-            SetStatus(string.Format("监测中：已有 {0} 天有效数据，今天记录了 {1} 次移动{2}", done, day.N, day.Valid ? "（已够）" : ""));
+            var today = store.Days.Where(d => d.Date == Today).ToList(); bool more = today.Count < DailyPlan.Periods;
+            SetStatus(string.Format("监测中：已有 {0} 天有效数据，今天记录了 {1} 次移动{2}", DailyPlan.Dates(store.Days), today.Sum(d => d.N),
+                more && day.N >= DailyPlan.SwitchMoves ? "，休息后换下一档" : !more && day.Valid ? "，已够" : ""));
         }
 
         bool Conclude()
@@ -149,6 +166,7 @@ namespace DpiFinder
             if (e.Dx != 0 || e.Dy != 0)
             {
                 if (e.Time - lastMove > SplitMs) buffer.Clear();
+                if (e.Time - lastMove > BreakMs) { lastMove = e.Time; rested = true; Tick(); return; }      // 从睡眠中唤醒时，移动会先于定时器到达
                 if (buffer.Count == 0) buffer.Add(new Sample(e.Time - 8, p.X - e.Dx, p.Y - e.Dy));
                 buffer.Add(new Sample(e.Time, p.X, p.Y));
                 lastMove = e.Time;

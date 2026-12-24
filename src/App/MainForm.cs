@@ -32,7 +32,7 @@ namespace DpiFinder
         {
             { "桌面点击", "6 分钟，找出适合的鼠标 DPI" },
             { "FPS 瞄准", "6 分钟，找出适合的 eDPI 和游戏灵敏度" },
-            { "日常监测", "1 到 3 周，每天随机换一档速度，用真实操作验证" },
+            { "日常监测", "1 到 3 周，随机换几档速度，用真实操作验证" },
         };
 
         public MainForm(Store store, bool startHidden)
@@ -126,7 +126,7 @@ namespace DpiFinder
         /// <summary>进度条：短测试以 6 轮为满，日常监测以 6 天为满。</summary>
         void Progress(Graphics g, int i, float y, float s)
         {
-            int done = i == 0 ? RoundsOf(Store.Desktop) : i == 1 ? RoundsOf(Store.Fps) : Store.Days.Count(d => d.Valid);
+            int done = i == 0 ? RoundsOf(Store.Desktop) : i == 1 ? RoundsOf(Store.Fps) : DailyPlan.Dates(Store.Days);
             float x = Pad * s;
             for (int k = 0; k < 6; k++, x += 22 * s) Ui.Fill(g, new RectangleF(x, y + 6 * s, 18 * s, 6 * s), 3 * s, k < done ? Ui.Accent : Ui.Line);
             Ui.Draw(g, status[i], Ui.Text(13 * s), Ui.Dim, x + 8 * s, y);
@@ -260,8 +260,8 @@ namespace DpiFinder
                 UiDialog.Tell(this, "请先调高鼠标 DPI", "按现在的 DPI，Windows 调不出足够多的速度档位。请把鼠标调到 " + Units.RoundDpi(s.Best * 1.5) + " DPI 左右，并更新右侧的数字。");
                 return;
             }
-            string msg = "每天随机换一档指针速度，都在你的合适区间附近。\n\n"
-                + "只统计点击前的鼠标移动，每天存一组汇总数字。不记录键盘、窗口和屏幕内容，不联网。\n\n"
+            string msg = "每天随机用一到两档指针速度，都在你的合适区间附近。第二档会等你离开电脑 20 分钟以上再换，不打断操作。\n\n"
+                + "只统计点击前的鼠标移动，每档只存一组汇总数字。不记录键盘、窗口和屏幕内容，不联网。\n\n"
                 + "遇到全屏游戏会自动暂停。停止或退出后，恢复你原来的设置。"
                 + (UserAccel ? "\n\n期间会临时关闭“提高指针精确度”，否则各档无法比较。" : "")
                 + (arms.Max() > 10 ? "\n\n部分档位会让指针跳像素。先把鼠标调到 " + Units.RoundDpi(Store.Dpi * Units.Multiplier(arms.Max())) + " DPI 以上再开始，结果更准。" : "");
@@ -282,7 +282,7 @@ namespace DpiFinder
                 : string.Format("Windows 指针速度 {0} / 20，相当于 {1:0} DPI", Store.Original != null ? Store.Original.Speed : Native.PointerSpeed, CurrentLevel);
 
             status[0] = Describe(Store.Desktop); status[1] = g.Plays ? Describe(Store.Fps) : "先在右边选择游戏";
-            int days = Store.Days.Count(d => d.Valid);
+            int days = DailyPlan.Dates(Store.Days);
             status[2] = Monitor.Running ? Monitor.Status ?? "监测中" : days > 0 ? "已停止，有 " + days + " 天数据" : "还没开始";
             fpsButton.Enabled = g.Plays;
             monitorButton.Text = Monitor.Running ? "停止" : "开始"; monitorButton.Look = Monitor.Running ? Look.Quiet : Look.Primary;
