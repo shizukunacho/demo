@@ -157,6 +157,9 @@ static class Program
         return r.Next(2) == 0 ? (v => Loss(v, best, slow, fast)) : (v => Cliff(v, best, flat, slow, fast));
     }
 
+    /// <summary>现在用的速度。</summary>
+    static double Home(Random r) { return new double[] { 400, 600, 800, 1000, 1200, 1600 }[r.Next(6)]; }
+
     /// <summary>一次测试（3 轮 6 档，每组 9 次点击）。lapse：每次点击走神的概率，走神多花 0.5 到 4 秒。odd：与分析模型的假设不符的真人情况。</summary>
     static List<BlockRecord> Session(Random r, double[] levels, Func<double, double> loss, int number, double blockSd, double trialSd, double lapse, string odd = "")
     {
@@ -212,33 +215,34 @@ static class Program
         return (corrections / N, stalls / (N / 4));
     }
 
+    static int People = 300, Watched = 200;      // 每类模拟用户的人数。README 里的数字用 dotnet run -c Release --project tests -- 1500 算出
     static void Simulate()
     {
         double worst = 0, good = 1;
         foreach (var (noise, lapse, title) in new[] { (.05, .02, "发挥稳定（组间波动 5%）"), (.10, .02, "发挥不稳（组间波动 10%）") })
         {
-            Console.WriteLine("\n短测试模拟：" + title + "，单次点击波动 30%，2% 的点击走神，每类 300 个模拟用户");
+            Console.WriteLine("\n短测试模拟：" + title + "，单次点击波动 30%，2% 的点击走神，每类 " + People + " 个模拟用户");
             Console.WriteLine("用户类型\t轮数\t建议真的够好\t程序自称的把握\t判为可靠\t误判为可靠");
             foreach (var (name, fps, f) in new (string, bool, Func<double, double>)[] { ("L形,偏800", false, v => Loss(v, 800, .12, .03)), ("山峰,800", false, v => Loss(v, 800, .08, .08)),
                 ("山峰,1300", false, v => Loss(v, 1300, .12, .08)), ("尖峰,1000", false, v => Cliff(v, 1000, 0, .12, .12)), ("平台加陡坡", false, v => Cliff(v, 700, .5, .3, .04)),
                 ("范围外偏快", false, v => Loss(v, 3200, .08, .08)), ("范围外偏慢", false, v => Loss(v, 283, .12, .08)), ("几乎没差别", false, v => Loss(v, 900, .01, .01)),
                 ("FPS,35cm", true, v => Loss(v, 360 / 35.0, .12, .08)), ("FPS,10cm", true, v => Loss(v, 36, .12, .08)), ("随机用户", false, null) })
             {
-                var res = new (bool ok, double conf, bool rel)[3, 300];
-                Parallel.For(0, 300, i =>
+                var res = new (bool ok, double conf, bool rel)[3, People];
+                Parallel.For(0, People, i =>
                 {
-                    var r = new Random(i * 7919 + 3); var g = f ?? Anyone(r);
+                    var r = new Random(i * 7919 + 3); var g = f ?? Anyone(r); double home = fps ? 360 / new double[] { 25, 35, 45, 60 }[r.Next(4)] : Home(r);
                     var data = new List<BlockRecord>(); Decision d = null;
                     for (int n = 0; n < 3; n++)      // 与程序相同：下一次以上次的建议为中心
                     {
-                        data.AddRange(Session(r, fps ? Fps.Levels(d) : ShortTest.DesktopLevels(d != null ? d.Best : 800), g, n, noise, .3, lapse));
-                        d = ShortTest.Analyse(data);
-                        res[n, i] = (g(d.Best) <= Math.Log(1.05), d.Confidence, d.Reliable);   // 与真正的最佳速度比，不是与测过的最好一档比
+                        data.AddRange(Session(r, fps ? Fps.Levels(d) : ShortTest.DesktopLevels(d != null ? d.Best : home), g, n, noise, .3, lapse));
+                        d = ShortTest.Analyse(data); double pick = Recommendation.Advice(d, home, !fps);
+                        res[n, i] = (g(pick) <= Math.Log(1.05), d.ProbAt(pick), d.Reliable);   // 用户最终看到的建议，与真正的最佳速度比，不是与测过的最好一档比
                     }
                 });
                 for (int n = 0; n < 3; n++)
                 {
-                    var q = Enumerable.Range(0, 300).Select(i => res[n, i]).ToArray();
+                    var q = Enumerable.Range(0, People).Select(i => res[n, i]).ToArray();
                     Report(name, n * 3 + 3, q, ref worst);
                     if (n == 1) good = Math.Min(good, q.Average(z => z.ok ? 1.0 : 0));
                 }
@@ -248,14 +252,16 @@ static class Program
         // 真人未必符合模型的假设。这些情况下建议的质量不能明显变差，更不能误判
         Console.WriteLine("\n短测试压力检查：随机用户，发挥不稳（10%），测两次，每种 600 个\n情况\t轮数\t建议真的够好\t程序自称的把握\t判为可靠\t误判为可靠");
         double odds = 0, usual = 1;
-        foreach (string odd in new[] { "符合假设", "越测越累", "进步很快", "偶尔整组失常", "换档不适应", "快档更不稳" })
+        foreach (string odd in new[] { "符合假设", "越测越累", "进步很快", "偶尔整组失常", "换档不适应", "快档更不稳", "现用速度更熟练" })
         {
             var res = new (bool ok, double conf, bool rel)[600];
             Parallel.For(0, res.Length, i =>
             {
-                var r = new Random(i * 6151 + 11); var g = Anyone(r); var data = new List<BlockRecord>(); Decision d = null;
-                for (int n = 0; n < 2; n++) { data.AddRange(Session(r, ShortTest.DesktopLevels(d != null ? d.Best : 800), g, n, .10, .3, .02, odd)); d = ShortTest.Analyse(data); }
-                res[i] = (g(d.Best) <= Math.Log(1.05), d.Confidence, d.Reliable);
+                var r = new Random(i * 6151 + 11); var g = Anyone(r); double home = Home(r); var data = new List<BlockRecord>(); Decision d = null;
+                // 现在用的速度因为熟练快 5%。换过去适应几天后，这个优势就没有了，所以仍按没有它时的表现评判
+                Func<double, double> now = odd == "现用速度更熟练" ? v => g(v) - .05 * Math.Exp(-4 * Math.Pow(Math.Log(v / home, 2), 2)) : g;
+                for (int n = 0; n < 2; n++) { data.AddRange(Session(r, ShortTest.DesktopLevels(d != null ? d.Best : home), now, n, .10, .3, .02, odd)); d = ShortTest.Analyse(data); }
+                double pick = Recommendation.Advice(d, home, true); res[i] = (g(pick) <= Math.Log(1.05), d.ProbAt(pick), d.Reliable);
             });
             Report(odd, 6, res, ref odds); usual = Math.Min(usual, res.Average(z => z.ok ? 1.0 : 0));
         }
@@ -270,7 +276,7 @@ static class Program
             foreach (var (name, f) in new (string, Func<double, double>)[] { ("山峰,800", v => Loss(v, 800, .12, .08)), ("偏快半档", v => Loss(v, 1000, .12, .08)), ("偏慢半档", v => Loss(v, 640, .12, .08)),
                 ("尖峰,1000", v => Cliff(v, 1000, 0, .12, .12)), ("最佳在档外", v => Loss(v, 1600, .12, .08)), ("几乎没差别", v => Loss(v, 800, .02, .02)) })
             {
-                var res = new (bool ok, double conf, bool rel)[200]; long days = 0; int bad = 0;
+                var res = new (bool ok, double conf, bool rel)[Watched]; long days = 0; int bad = 0;
                 Parallel.For(0, res.Length, i =>
                 {
                     var r = new Random(i * 104729 + 5); int day = 0;
@@ -288,8 +294,9 @@ static class Program
                         }
                     }
                     System.Threading.Interlocked.Add(ref days, day);
-                    res[i] = (f(d.Best) <= Math.Log(1.05), d.Confidence, d.Reliable);
-                    if (d.Reliable && f(d.Best) > .08) System.Threading.Interlocked.Increment(ref bad);
+                    double pick = Recommendation.Advice(d, new double[] { 600, 800, 1100 }[r.Next(3)], true);
+                    res[i] = (f(pick) <= Math.Log(1.05), d.ProbAt(pick), d.Reliable);
+                    if (d.Reliable && f(pick) > .08) System.Threading.Interlocked.Increment(ref bad);
                 });
                 Report(name, days / (double)res.Length, res, ref top); severe = Math.Max(severe, bad / (double)res.Length);
             }
@@ -323,5 +330,5 @@ static class Program
         Console.WriteLine($"{name}\t{n:0.#}\t{r.Average(x => x.ok ? 1.0 : 0):P0}\t{r.Average(x => x.conf):P0}\t{r.Average(x => x.rel ? 1.0 : 0):P0}\t{wrong:P1}");
     }
 
-    static int Main() { Units_(); Simulate(); Console.WriteLine(failed == 0 ? "\n全部通过" : "\n失败 " + failed + " 项"); return failed; }
+    static int Main(string[] a) { if (a.Length > 0) { People = int.Parse(a[0]); Watched = Math.Max(200, People * 2 / 3); } Units_(); Simulate(); Console.WriteLine(failed == 0 ? "\n全部通过" : "\n失败 " + failed + " 项"); return failed; }
 }

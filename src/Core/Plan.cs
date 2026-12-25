@@ -136,7 +136,7 @@ namespace DpiFinder
                 // 每轮一个哑变量，排除越练越熟和疲劳
                 Nuisance = rounds.Skip(1).Select(r => r == b.Round ? 1.0 : 0).ToArray(),
             }).ToList());
-            if (d != null) { d.Outside = d.EdgeRisk > 0.2; d.Preliminary = rounds.Count < MinRounds; }
+            if (d != null) { d.Outside = d.EdgeRisk > 0.2; d.Preliminary = rounds.Count < MinRounds; if (d.Preliminary) d.Worth = 0.3; }      // 只测过一次时不轻易建议改，免得来回折腾
             return d;
         }
     }
@@ -180,7 +180,7 @@ namespace DpiFinder
                 Nuisance = (trend ? new[] { dates.IndexOf(d.Date) - mid } : new double[0]).Concat(later ? new[] { second[i] ? .5 : -.5 } : new double[0]).ToArray(),
                 Group = d.Date,
             }).ToList());
-            if (decision != null) decision.Need = Reliable;
+            if (decision != null) { decision.Need = Reliable; decision.Worth = 0.02; }      // 监测期间各档都用过，换过去不用重新适应
             return decision;
         }
 
@@ -223,8 +223,8 @@ namespace DpiFinder
     /// <summary>综合各项结果得出的最终设置。</summary>
     public sealed class Recommendation
     {
-        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, DesktopReliable, DesktopPreliminary, FpsReliable, FpsAtEdge, FpsAtLimit, FpsFaster, DesktopAtEdge, DesktopFaster;
-        public double Dpi, Level, DpiLow, DpiHigh, DpiConfidence;      // Dpi：鼠标要设的值；Level：桌面上的等效速度
+        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, FpsAlsoFine, DesktopReliable, DesktopPreliminary, FpsReliable, FpsAtEdge, FpsAtLimit, FpsFaster, DesktopAtEdge, DesktopFaster;
+        public double Dpi, Level, DpiLow, DpiHigh, DpiConfidence, StayConfidence;      // Dpi：鼠标要设的值；Level：桌面上的等效速度
         public double[] Others = new double[0];                        // 鼠标调不到 Dpi 时，同样合适的常见档位
         // 很多鼠标没有驱动软件，只能在这些档位里切换。其中 Everywhere 几乎每只鼠标都有
         static readonly double[] Common = { 400, 800, 1200, 1600, 2400, 3200, 6400 }, Everywhere = { 400, 800, 1600, 3200 };
@@ -243,11 +243,10 @@ namespace DpiFinder
             {
                 r.HasDesktop = true; r.DesktopReliable = d.Reliable; r.DesktopPreliminary = d.Preliminary; r.DesktopAtEdge = d.Outside; r.DesktopFaster = d.Faster;
                 r.KeepDesktop = Keep(d, current);
-                double best = Settle(d);
-                r.Level = r.KeepDesktop ? current : best;
-                r.Dpi = r.KeepDesktop ? s.Dpi : best;       // 不用改时，DPI 和指针速度都保持原样
+                r.Level = Advice(d, current, true);
+                r.Dpi = r.KeepDesktop ? s.Dpi : r.Level;       // 不用改时，DPI 和指针速度都保持原样
                 r.DpiLow = Units.RoundDpi(d.RangeLow); r.DpiHigh = Units.RoundDpi(d.RangeHigh);
-                r.DpiConfidence = d.ProbAt(r.Level);
+                r.DpiConfidence = d.ProbAt(r.Level); r.StayConfidence = d.ProbAt(current);
                 if (!r.KeepDesktop && !Everywhere.Contains(r.Dpi))
                 {
                     var fine = Common.Where(q => q != r.Dpi && d.ProbAt(q) >= 0.5).ToList();
@@ -264,7 +263,7 @@ namespace DpiFinder
             {
                 r.HasFps = true; r.FpsReliable = f.Reliable; r.FpsAtEdge = f.Outside; r.FpsFaster = f.Faster; r.FpsAtLimit = Fps.AtLimit(f);
                 r.KeepFps = cm > 0 && Keep(f, 360 / cm);
-                r.Cm360 = r.KeepFps ? cm : 360 / f.Best;
+                r.Cm360 = r.KeepFps ? cm : 360 / f.Best; r.FpsAlsoFine = cm > 0 && !r.KeepFps && f.ProbAt(360 / cm) >= 0.5;
                 r.FpsConfidence = f.ProbAt(360 / r.Cm360);
                 r.CmLow = 360 / f.RangeHigh; r.CmHigh = 360 / f.RangeLow;
                 r.MinDpi = Units.MinDpi(r.Cm360, screenWidth);
@@ -281,7 +280,16 @@ namespace DpiFinder
             return Common.Where(q => d.ProbAt(q) >= d.ProbAt(d.Best) - 0.01).OrderBy(q => Math.Abs(Math.Log(q / d.Best))).DefaultIfEmpty(Units.RoundDpi(d.Best)).First();
         }
 
-        // 现在的速度已经足够好就不建议改，免得为测量误差重新适应；结论还不可靠时更不该轻易改
-        public static bool Keep(Decision d, double current) { return d.ProbAt(current) >= (d.Reliable ? 0.7 : 0.5); }
+        /// <summary>
+        /// 现在的速度是否不用改：换过去多不出多少把握，或只相差不到 10%。
+        /// 不能只看“现在的速度有七成把握”就说不用改：模拟里那样做，最难测的一类人误判高达 15%，这样是 3%。
+        /// </summary>
+        public static bool Keep(Decision d, double current)
+        {
+            return d.ProbAt(current) >= d.ProbAt(d.Best) - d.Worth || Math.Abs(Math.Log(current / d.Best)) < Math.Log(1.1);
+        }
+
+        /// <summary>用户最终看到的建议。</summary>
+        public static double Advice(Decision d, double current, bool dpi) { return Keep(d, current) ? current : dpi ? Settle(d) : d.Best; }
     }
 }

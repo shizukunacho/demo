@@ -189,7 +189,8 @@ namespace DpiFinder
             double newDpi; int speed; bool newSens; List<string> manual, auto; var r = rec; var g = Game.Find(Store.Game);
             if (Monitor.Running || !Changes(out newDpi, out speed, out newSens, out manual, out auto)) return;
             string yes = manual.Count > 0 ? "已调好" : "设置";
-            string body = (manual.Count > 0 ? "请先自己完成：\n· " + string.Join("\n· ", manual) + "\n\n" : "")
+            string swap = Swap(r, g); if (swap != "") swap += "这时请点“取消”，再在右侧填上实际的 DPI。";
+            string body = (manual.Count > 0 ? "请先自己完成：\n· " + string.Join("\n· ", manual) + "\n" + (swap == "" ? "" : swap + "\n") + "\n" : "")
                 + (auto.Count > 0 ? "点“" + yes + "”后，程序会：\n· " + string.Join("\n· ", auto) + "\n以后想改回来，可以到 Windows 的鼠标设置里调整。\n\n" : "Windows 的设置不用改。\n\n")
                 + "刚换速度会不习惯，请先用几天再判断。";
             if (!UiDialog.Ask(this, "采用这个方案", body, yes, "取消")) return;
@@ -390,7 +391,8 @@ namespace DpiFinder
                     : r.DesktopPreliminary ? (r.KeepDesktop ? "现在的桌面速度可以先不改。" : "可以先用这个 DPI，Windows 指针速度设为 10。") + "只测了一次，再测一次才能算出把握。"
                     : string.Format("{0}{1}有 {2:0}% 的把握：{3}点击用时与你的最好水平相差不到 5%。{4}",
                     !r.KeepDesktop ? "" : Math.Abs(r.Level - r.Dpi) < 1 ? "桌面速度不用改。" : "桌面速度不用改，Windows 指针速度也保持现在这样。", r.FromDaily ? "日常监测" : "桌面测试", Math.Min(99, r.DpiConfidence * 100),
-                    r.KeepDesktop ? "" : "用这个 DPI，", r.KeepDesktop ? "" : "Windows 指针速度请设为 10。"));
+                    r.KeepDesktop ? "" : "用这个 DPI，", r.KeepDesktop ? "" : "Windows 指针速度请设为 10。")
+                    + (!r.KeepDesktop && r.StayConfidence >= 0.5 ? string.Format("\n现在的速度也有 {0:0}% 的把握够好，不想换可以不换。", r.StayConfidence * 100) : ""));
             }
             if (g.Plays && r.Cm360 > 0)
             {
@@ -404,14 +406,22 @@ namespace DpiFinder
                 if (!both) a.Add(!r.HasFps ? useDpi == Store.Dpi ? "还没测 FPS 瞄准，先保持现在的游戏灵敏度。" : "游戏灵敏度已按新 DPI 换算，瞄准手感不变。"
                     : useDpi < r.MinDpi ? string.Format("DPI 低于 {0} 时准星会跳像素。可以把 DPI 翻倍，游戏灵敏度减半{1}，手感不变。", Units.RoundDpi(r.MinDpi), !r.HasDesktop || Math.Abs(r.Level - r.Dpi) < 1 ? "，Windows 指针速度设为 6" : "")
                     : r.FpsAtEdge ? r.FpsAtLimit ? "瞄准时，程序能测的最" + (r.FpsFaster ? "快" : "慢") + "一档成绩最好。请以此为起点按手感微调。" : Beyond("瞄准", r.FpsFaster)
-                    : string.Format("瞄准时转一圈 {0:0} 到 {1:0} cm 都合适{2}。", r.CmLow, r.CmHigh, !r.KeepFps ? "" : Math.Abs(r.Sens - Store.Sens) < 0.0005 || r.Edpi <= 0 ? "，现在的手感不用改"
+                    : string.Format("瞄准时转一圈 {0:0} 到 {1:0} cm 都合适{2}。", r.CmLow, r.CmHigh, r.FpsAlsoFine ? Math.Abs(useDpi - Store.Dpi) < 1 || Store.Sens <= 0 ? "，现在的手感也在其中，不想改可以不改"
+                        : "。想保持现在的手感，灵敏度设为 " + (Store.Dpi * Store.Sens / useDpi).ToString("0.###") + " 也可以" : !r.KeepFps ? "" : Math.Abs(r.Sens - Store.Sens) < 0.0005 || r.Edpi <= 0 ? "，现在的手感不用改"
                         : "。现在的手感不用改，但换 DPI 后要把灵敏度改为 " + r.Sens.ToString("0.###")));
             }
-            if (r.HasDesktop && !r.DesktopAtEdge && r.Others.Length > 0)
-                a.Add(string.Format("鼠标没有 {0} 这一档时，用 {1} 也合适{2}。", r.Dpi, string.Join(" 或 ", r.Others),
-                    g.Plays && r.Edpi > 0 ? "，游戏灵敏度相应设为 " + string.Join(" 或 ", r.Others.Select(q => (r.Edpi / q).ToString("0.###"))) : ""));
+            string swap = Swap(r, g);
+            if (swap != "" && string.Join("\n", a).Count(c => c == '\n') < 2) a.Add(swap);      // 最多三行，再多会碰到下面的标尺；“采用方案”里总会说明
             kicker = figures.Count == 0 ? "DPI Finder" : sure ? "你的方案" : "初步方案，再测一次会更准";
             advice = figures.Count == 0 ? "先做桌面点击测试，约 6 分钟。" : string.Join("\n", a);
+        }
+
+        /// <summary>鼠标调不到建议的 DPI 时怎么办。</summary>
+        static string Swap(Recommendation r, Game g)
+        {
+            if (!r.HasDesktop || r.DesktopAtEdge || r.Others.Length == 0) return "";
+            return string.Format("鼠标没有 {0} 这一档时，用 {1} 也合适{2}。", r.Dpi, string.Join(" 或 ", r.Others),
+                g.Plays && r.Edpi > 0 ? "，游戏灵敏度相应设为 " + string.Join(" 或 ", r.Others.Select(q => (r.Edpi / q).ToString("0.###"))) : "");
         }
 
         internal void ShowDetails() { ShowDetails(rec != null && rec.FromDaily ? "日常监测" : null); }
