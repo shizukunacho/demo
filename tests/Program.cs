@@ -160,6 +160,18 @@ static class Program
                 bad += "\n  采用后又要改：" + who + $" → {s.Dpi} × {Units.SensText(s.Sens)}，指针 {speed} → {two.Dpi} × {Units.SensText(two.Sens)}，指针 {two.Speed}";
         }
         Check(bad == "" && plans > 200 && movedPlans > 20, $"随机 {plans} 种用户采用方案后都不用再改，其中 {movedPlans} 种为瞄准换了 DPI{string.Concat(bad.Take(1500))}");
+        // 换游戏：各记各的，来回切换不丢；换 DPI 时别的游戏要一起换算；旧版本的数据能接着用
+        var gs = Filled(800, 1); gs.Game = "三角洲行动"; gs.Sens = 3; gs.TurnMeasured(38.1); double gy = gs.CustomYaw;
+        gs.SwitchGame("CS2 / CS:GO"); bool blank = gs.Sens == 0 && gs.CustomYaw == 0 && gs.CustomCm == 0; gs.Sens = 1.2;
+        gs.SwitchGame("不玩 FPS 游戏"); gs.SwitchGame("Valorant"); gs.SwitchGame("三角洲行动"); bool back = gs.Sens == 3 && gs.CustomYaw == gy && Near(gs.CustomCm, 38.1, .01);
+        var gr = Recommendation.Build(gs, gs.Dpi, 1920); var cs = gs.Games.Single(x => x.Name == "CS2 / CS:GO"); double gd = gr.Dpi > 0 ? gr.Dpi : 800, csNew = gr.SensFor(cs, 800);
+        // 照着改完再切到 CS2，不能又要求改；两个游戏的手感也要一致
+        var csStore = new Store { Dpi = gd, Game = cs.Name, Sens = csNew, Desktop = gs.Desktop, Fps = gs.Fps }; var csOwn = Recommendation.Build(csStore, gd, 1920);
+        bool settled = Units.SameSens(csOwn.Sens, csNew) && csOwn.Dpi == gd && Near(csOwn.Cm360, gr.Cm360, .1);
+        gs.Sens = 0; var noSens = Recommendation.Build(gs, gs.Dpi, 1920);
+        string oldFile = Path.GetTempFileName(); File.WriteAllText(oldFile, "{\"Dpi\":800,\"Game\":\"CS2 / CS:GO\",\"Sens\":1.2,\"CustomCm\":38.1,\"CustomYaw\":0.01,\"CustomGame\":\"三角洲行动\"}");
+        var oldGames = Store.Load(oldFile); bool kept = oldGames.Sens == 1.2 && oldGames.CustomYaw == 0; oldGames.SwitchGame("三角洲行动"); kept &= oldGames.CustomYaw == .01 && oldGames.Sens == 0; File.Delete(oldFile);
+        Check(blank && back && settled && !noSens.NeedTurn && noSens.Sens > 0 && kept, $"换游戏：灵敏度各记各的；CS2 的 1.2 换到 {gd} DPI 后是 {csNew:0.###}，切过去不用再改；测过的游戏没填灵敏度也能给出 {noSens.Sens:0.###}；旧数据里的系数还在");
         // 监测前要求调到的 DPI：调好后一定分得出两档以上，而且不会让指针跳像素
         bool armsFit = true;
         foreach (double wide in new[] { 1.2, 1.5, 2.5 }) for (double b = 250; b <= 4500; b *= 1.03)

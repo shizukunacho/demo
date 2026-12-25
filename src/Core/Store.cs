@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Threading;
@@ -62,6 +63,16 @@ namespace DpiFinder
         [DataMember] public int[] Accel;
     }
 
+    /// <summary>一个游戏里现在用的设置。每个游戏的灵敏度和系数都不同，要分开记。</summary>
+    [DataContract]
+    public sealed class GameSetting
+    {
+        [DataMember] public string Name;
+        [DataMember] public double Sens, Cm, Yaw;      // Cm、Yaw 只有要实测的游戏才有
+        /// <summary>灵敏度为 1 时每个计数转动的角度，不知道时为 0。</summary>
+        public double RealYaw { get { var g = DpiFinder.Game.Find(Name); return g.Custom ? Yaw : g.Yaw; } }
+    }
+
     [DataContract]
     public sealed class Store
     {
@@ -78,7 +89,29 @@ namespace DpiFinder
         [DataMember] public double TestedDpi;  // 已有成绩是按哪个 DPI 算的
 
         [DataMember] public double CustomYaw;  // 实测出的系数：灵敏度为 1 时每个计数转动的角度。只取决于游戏，改 DPI 和灵敏度都不变
-        [DataMember] public string CustomGame; // 上面的系数属于哪个游戏
+        [DataMember] public string CustomGame; // 上一个版本用的：系数属于哪个游戏。只用来转换旧数据
+        [DataMember] public List<GameSetting> Games;      // 其他游戏的设置。当前游戏的在 Sens、CustomCm、CustomYaw 里
+
+        /// <summary>换游戏：存下现在这个游戏的设置，取出新游戏的。没填过的留空，不能沿用上一个游戏的灵敏度。</summary>
+        public void SwitchGame(string name)
+        {
+            if (name == Game) return;
+            var old = DpiFinder.Game.Find(Game);
+            Games.RemoveAll(x => x.Name == old.Name || x.Name == Game);
+            if (old.Plays && (Sens > 0 || CustomYaw > 0)) Games.Add(new GameSetting { Name = old.Name, Sens = Sens, Cm = old.Custom ? CustomCm : 0, Yaw = old.Custom ? CustomYaw : 0 });
+            var g = Games.FirstOrDefault(x => x.Name == name) ?? new GameSetting();
+            Games.Remove(g);
+            Game = name; Sens = g.Sens; CustomCm = g.Cm; CustomYaw = g.Yaw;
+            TurnFollows();      // 期间可能换过 DPI
+        }
+
+        void Upgrade()
+        {
+            var g = DpiFinder.Game.Find(Game);
+            if (CustomGame != null && CustomGame != g.Name && CustomYaw > 0 && Games.All(x => x.Name != CustomGame)) Games.Add(new GameSetting { Name = CustomGame, Yaw = CustomYaw });
+            CustomGame = null;
+            if (!g.Custom) CustomCm = CustomYaw = 0;
+        }
 
         /// <summary>填了或测了新的转一圈距离：由此算出这个游戏的系数。</summary>
         public void TurnMeasured(double cm) { CustomCm = cm; CustomYaw = 0; TurnFollows(); }
@@ -106,7 +139,7 @@ namespace DpiFinder
         void Defaults(StreamingContext c)
         {
             Dpi = 800; Game = ""; MouseId = "";
-            Desktop = new List<BlockRecord>(); Fps = new List<BlockRecord>(); Days = new List<DayRecord>(); Monitor = new MonitorState();
+            Desktop = new List<BlockRecord>(); Fps = new List<BlockRecord>(); Days = new List<DayRecord>(); Monitor = new MonitorState(); Games = new List<GameSetting>();
         }
 
         public static string DefaultPath
@@ -128,6 +161,7 @@ namespace DpiFinder
                 s = Read(path + ".bak") ?? new Store();
             }
             foreach (var b in s.Fps) b.Level = Math.Round(b.Level, 4);   // 旧数据没有取整，对不上现在的档位
+            s.Upgrade();
             s.path = path;
             return s;
         }

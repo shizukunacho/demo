@@ -217,11 +217,12 @@ End $p
 
 # 4b2. 采用方案：确认后才改 Windows 设置，并且重启后仍有效（写入注册表）
 [Spi]::SetSpeed(8); [Spi]::SetAccel(6, 10, 1)
-Seed (@{ Dpi = 800; Game = 'CS2 / CS:GO'; Sens = 1; Desktop = $rows } | ConvertTo-Json -Depth 5)
+Seed (@{ Dpi = 800; Game = 'CS2 / CS:GO'; Sens = 1; Desktop = $rows; Games = @(@{ Name = '三角洲行动'; Sens = 3; Cm = 38.1; Yaw = 0.01 }) } | ConvertTo-Json -Depth 5)
 $p = Start-Process $debug '--bot script "660,46 wait wait wait key:{ENTER} wait wait"' -PassThru; Start-Sleep 5; Shot 'adopt'
 $asked = "$([Spi]::Speed()) $([Spi]::Accel())"; Start-Sleep 7; Shot 'adopted'; End $p
 $k = Get-ItemProperty 'HKCU:\Control Panel\Mouse'; $saved = "$($k.MouseSensitivity) $($k.MouseSpeed),$($k.MouseThreshold1),$($k.MouseThreshold2)"; $d = Read-Data
 Check ($asked -eq '8 6,10,1' -and [Spi]::Speed() -eq 10 -and [Spi]::Accel() -eq '0,0,0' -and $saved -eq '10 0,0,0' -and $d.Dpi -eq 1600 -and $d.Sens -eq 0.5) "adopt the advice: before confirming $asked, after $([Spi]::Speed()) $([Spi]::Accel()), registry $saved, DPI $($d.Dpi), sensitivity $($d.Sens)"
+Check ($d.Games[0].Sens -eq 1.5) "the other game follows the new DPI: sensitivity 3 to $($d.Games[0].Sens)"
 
 # 4b3. 窗口开着时，用户在 Windows 里关掉加速，橙色提示应当马上消失
 function Orange($name) { $i = [System.Drawing.Bitmap]::FromFile("$PWD/shots/$name.png"); $n = 0

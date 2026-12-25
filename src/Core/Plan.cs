@@ -301,8 +301,8 @@ namespace DpiFinder
             }
             var game = Game.Find(s.Game);
             double yaw = game.Yaw, cm = 0;
-            if (game.Custom && s.CustomCm > 0) { cm = s.CustomCm; if (s.Sens > 0) yaw = Units.Turn / (cm * s.Dpi * s.Sens); }
-            else if (yaw > 0 && s.Sens > 0) cm = Units.Cm360(s.Dpi * s.Sens, yaw);
+            if (game.Custom) { yaw = s.CustomYaw; cm = yaw > 0 ? 0 : s.CustomCm; if (yaw <= 0 && cm > 0 && s.Sens > 0) yaw = Units.Turn / (cm * s.Dpi * s.Sens); }
+            if (yaw > 0 && s.Sens > 0) cm = Units.Cm360(s.Dpi * s.Sens, yaw);
             var f = r.Fps = ShortTest.Analyse(s.Fps);
             if (f != null)
             {
@@ -332,6 +332,14 @@ namespace DpiFinder
             }
             if (r.Sens > 0 && !r.DesktopAtEdge && !(r.FpsAtEdge && !r.FpsAtLimit)) r.FitAiming(gameDpi, d != null ? r.Level : current, s.Sens, screenWidth);
             return r;
+        }
+
+        /// <summary>另一个游戏配合这个方案要用的灵敏度。手感本来就合适的保持不变，只按 DPI 换算；算不出时返回 0。</summary>
+        public double SensFor(GameSetting g, double oldDpi)
+        {
+            double dpi = Dpi > 0 ? Dpi : oldDpi, yaw = g.RealYaw, cm = g.Sens > 0 && yaw > 0 ? Units.Cm360(oldDpi * g.Sens, yaw) : 0;
+            bool aim = Fps != null && Cm360 > 0 && yaw > 0 && !(FpsAtEdge && !FpsAtLimit) && (cm <= 0 || !Keep(Fps, 360 / cm));
+            return aim ? Units.Edpi(Cm360, yaw) / dpi : g.Sens * oldDpi / dpi;
         }
 
         /// <summary>DPI 不适合瞄准时，换一个合适的，灵敏度和 Windows 指针速度一起配好，瞄准和桌面的手感都不变。</summary>

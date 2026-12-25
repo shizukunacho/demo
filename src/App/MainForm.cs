@@ -72,9 +72,9 @@ namespace DpiFinder
             dpi.Box.Leave += delegate { TakeDpi(true); };
             dpi.Box.KeyDown += (o, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; ActiveControl = null; } };
             MouseDown += delegate { ActiveControl = null; };
-            game.Changed += SaveInputs;
+            game.Changed += PickGame;
             if (Store.TestedDpi <= 0) Store.TestedDpi = Store.Dpi;
-            if (Game.Find(Store.Game).Custom) { if (Store.CustomGame == null) Store.CustomGame = Game.Find(Store.Game).Name; Store.TurnFollows(); }      // 旧版本的数据没有系数
+            Store.TurnFollows();      // 旧版本的数据没有系数
             settle.Tick += delegate { settle.Stop(); TakeDpi(false); if (Visible && CanFocus && arena == null && Num(dpi.Box.Text) == Store.Dpi) SettleDpi(); };      // 有别的对话框时，等下次测试前再问
             autostart.Toggled += v => AutoStart = v;
 
@@ -189,7 +189,10 @@ namespace DpiFinder
             newSens = g.Plays && r.Edpi > 0 && !Units.SameSens(r.Sens, Store.Sens);
             manual = new List<string>(); auto = new List<string>();
             if (Math.Abs(newDpi - Store.Dpi) >= 1) manual.Add("在鼠标上把 DPI 从 " + Store.Dpi + " 调到 " + newDpi);
-            if (newSens) manual.Add("在游戏里把灵敏度从 " + Units.SensText(Store.Sens) + " 改为 " + Units.SensText(r.Sens));
+            if (newSens) manual.Add(Store.Sens > 0 ? "在游戏里把灵敏度从 " + Units.SensText(Store.Sens) + " 改为 " + Units.SensText(r.Sens) : "在游戏里把灵敏度设为 " + Units.SensText(r.Sens));
+            if (Math.Abs(newDpi - Store.Dpi) >= 1)
+                foreach (var x in Store.Games.Where(x => x.Sens > 0 && !Units.SameSens(r.SensFor(x, Store.Dpi), x.Sens)).Take(4))
+                    manual.Add("也玩" + (x.Name[0] < 128 ? " " + x.Name + " " : x.Name) + "的话，把那边的灵敏度从 " + Units.SensText(x.Sens) + " 改为 " + Units.SensText(r.SensFor(x, Store.Dpi)));
             if (Native.PointerSpeed != speed) auto.Add("把 Windows 指针速度从 " + Native.PointerSpeed + " 设为 " + speed);
             if (Native.AccelOn) auto.Add("关闭“提高指针精确度”，让光标移动的距离只由鼠标决定");
             return (r.HasDesktop || fps) && !(r.HasDesktop && r.DesktopAtEdge) && !(fps && r.FpsAtEdge && !r.FpsAtLimit) && manual.Count + auto.Count > 0;
@@ -209,6 +212,7 @@ namespace DpiFinder
             if (!UiDialog.Ask(this, "采用这个方案", body, yes, "取消")) return;
             if (auto.Count > 0 && !Native.SavePointer(speed))
                 UiDialog.Tell(this, "Windows 设置没有改成功", "请到 Windows 的鼠标设置里，把指针速度设为 " + speed + "，并关闭“提高指针精确度”。");
+            if (Math.Abs(newDpi - Store.Dpi) >= 1) foreach (var x in Store.Games.Where(x => x.Sens > 0)) x.Sens = r.SensFor(x, Store.Dpi);
             Store.Dpi = newDpi; ShowDpi();
             if (newSens) sens.Box.Text = Units.SensText(r.Sens);
             if (g.Custom) { if (Store.CustomYaw <= 0 && r.Cm360 > 0) Store.TurnMeasured(r.Cm360); ShowTurn(); }
@@ -270,15 +274,20 @@ namespace DpiFinder
         }
         static int ScreenWidth { get { return Screen.PrimaryScreen.Bounds.Width; } }
 
+        void PickGame()
+        {
+            var g = (Game)game.Selected;
+            Store.SwitchGame(g.Name);
+            loading = true; sens.Box.Text = Store.Sens > 0 ? Store.Sens.ToString("0.######") : ""; cm.Box.Text = ""; loading = false;
+            if (g.Custom) ShowTurn();
+            Store.Save(); Arrange(); RefreshView();
+        }
+
         void SaveInputs()
         {
             if (loading) return;
-            var g = (Game)game.Selected; Store.Game = g.Name; Store.Sens = Num(sens.Box.Text);
-            if (g.Custom)
-            {
-                if (Store.CustomGame != g.Name) { Store.CustomGame = g.Name; Store.CustomCm = Store.CustomYaw = 0; }      // 每个游戏的系数不同，换了就要重新测
-                ShowTurn();
-            }
+            Store.Sens = Num(sens.Box.Text);
+            if (Game.Find(Store.Game).Custom) ShowTurn();
             Store.Save(); Arrange(); RefreshView();
         }
 
@@ -432,6 +441,7 @@ namespace DpiFinder
             double edpi = Store.Dpi * Store.Sens;
             derivedWarn = UserAccel;
             derived = UserAccel ? "请在 Windows 里关闭“提高指针精确度”"
+                : g.Custom && Store.Sens <= 0 && Store.CustomYaw > 0 ? "这个游戏测过了，填上现在的灵敏度就行"
                 : g.Custom && (Store.Sens <= 0 || Store.CustomCm <= 0) ? "填好这两项，才能算出游戏灵敏度"
                 : g.Custom ? string.Format("eDPI {0:0.#}", edpi)
                 : g.Yaw > 0 && Store.Sens > 0 ? string.Format("eDPI {0:0.#}，转一圈 {1:0.0} cm", edpi, Units.Cm360(edpi, g.Yaw))
@@ -534,6 +544,16 @@ namespace DpiFinder
                 ResultView.FromShort("FPS 瞄准", "转一圈的距离（越靠右越快）", Store.Fps, FpsLevel(), l => (360 / l).ToString("0") + " cm", false, paths.TryGetValue(TestMode.Fps, out p) ? p : null),
                 ResultView.FromDaily(Store.Days, CurrentLevel),
             }.Where(v => v != null).ToList();
+            // 瞄准的手感可以跨游戏通用，顺便给出其他游戏里等效的灵敏度
+            var aim = views.FirstOrDefault(v => v.Title == "FPS 瞄准");
+            if (aim != null && rec.HasFps && !(rec.FpsAtEdge && !rec.FpsAtLimit))
+            {
+                double useDpi = rec.Dpi > 0 ? rec.Dpi : Store.Dpi;
+                var same = Game.All.Where(g => g.Plays && g.Name != Game.Find(Store.Game).Name).Select(g => Store.Games.FirstOrDefault(x => x.Name == g.Name) ?? new GameSetting { Name = g.Name }).Where(x => x.RealYaw > 0)
+                    .Select(x => x.Name + "：" + Units.SensText(Units.Edpi(rec.Cm360, x.RealYaw) / useDpi)).ToArray();
+                aim.Notes.Add(string.Format("在其他游戏里要同样的手感（{0} DPI，转一圈 {1:0.0} cm），灵敏度设为：", useDpi, rec.Cm360));
+                aim.Notes.Add(string.Join("；", same));
+            }
             if (views.Count > 0) new ResultForm(views, tab) { Icon = Icon }.Show(this);
         }
 
