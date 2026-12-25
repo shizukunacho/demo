@@ -138,7 +138,7 @@ namespace DpiFinder
                 // 每轮一个哑变量，排除越练越熟和疲劳
                 Nuisance = rounds.Skip(1).Select(r => r == b.Round ? 1.0 : 0).ToArray(),
             }).ToList());
-            if (d != null) { d.Outside = d.EdgeRisk > 0.2; d.Preliminary = rounds.Count < MinRounds; if (d.Preliminary) d.Worth = 0.3; d.Enough = rounds.Count >= EnoughRounds || d.Prob.Min() > 0.5; }      // 只测过一次时不轻易建议改，免得来回折腾
+            if (d != null) { d.Outside = d.EdgeRisk > 0.2; d.AtEdge = d.EdgeRisk > 0.6; d.Preliminary = rounds.Count < MinRounds; if (d.Preliminary) d.Worth = 0.3; d.Enough = rounds.Count >= EnoughRounds || d.Prob.Min() > 0.5; }      // 只测过一次时不轻易建议改，免得来回折腾
             return d;
         }
     }
@@ -245,7 +245,7 @@ namespace DpiFinder
             double gameDpi = s.Dpi;
             if (d != null)
             {
-                r.HasDesktop = true; r.DesktopSettled = r.FromDaily || d.Settled; r.DesktopPreliminary = d.Preliminary; r.DesktopAtEdge = d.Outside; r.DesktopFaster = d.Faster;
+                r.HasDesktop = true; r.DesktopSettled = r.FromDaily || d.Settled; r.DesktopPreliminary = d.Preliminary; r.DesktopAtEdge = d.Beyond; r.DesktopFaster = d.Faster;
                 r.KeepDesktop = Keep(d, current);
                 r.Level = Advice(d, current, true);
                 r.Dpi = r.KeepDesktop ? s.Dpi : r.Level;       // 不用改时，DPI 和指针速度都保持原样
@@ -265,7 +265,7 @@ namespace DpiFinder
             var f = r.Fps = ShortTest.Analyse(s.Fps);
             if (f != null)
             {
-                r.HasFps = true; r.FpsAtEdge = f.Outside; r.FpsFaster = f.Faster; r.FpsAtLimit = DpiFinder.Fps.AtLimit(f); r.FpsSettled = f.Settled || r.FpsAtEdge && r.FpsAtLimit;
+                r.HasFps = true; r.FpsFaster = f.Faster; r.FpsAtLimit = f.AtEdge && DpiFinder.Fps.AtLimit(f); r.FpsAtEdge = f.Beyond || r.FpsAtLimit; r.FpsSettled = f.Settled || r.FpsAtLimit;
                 r.KeepFps = cm > 0 && Keep(f, 360 / cm);
                 r.Cm360 = r.KeepFps ? cm : 360 / f.Best; r.FpsAlsoFine = cm > 0 && !r.KeepFps && f.ProbAt(360 / cm) >= 0.5;
                 r.FpsConfidence = f.ProbAt(360 / r.Cm360);

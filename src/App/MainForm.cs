@@ -373,8 +373,8 @@ namespace DpiFinder
         {
             if (d == null) return "还没测";
             string n = "已测 " + RoundsOf(b) + " 轮，";
-            return daily ? n + "以日常监测为准" : d.Preliminary ? "再测一次，结果才可靠" : d.Outside && !limit ? n + "再测一次会移动范围"
-                : d.Reliable ? n + "结果可靠" : d.Settled || d.Outside ? n + "不用再测" : n + "再测一次会更准";
+            return daily ? n + "以日常监测为准" : d.Preliminary ? "再测一次，结果才可靠" : d.Beyond && !limit ? n + "再测一次会移动范围"
+                : d.Reliable ? n + "结果可靠" : d.Settled || limit ? n + "不用再测" : n + "再测一次会更准";
         }
 
         static string Beyond(string what, bool faster) { return what + "时，你可能适合更" + (faster ? "快" : "慢") + "的速度。再测一次，程序会自动移动范围。"; }

@@ -11,7 +11,7 @@ namespace DpiFinder
     sealed class ResultView
     {
         public string Unsure;      // 还不能报把握时的说明，null 表示可以报
-        public string Title, XTitle; public Decision D; public double Current; public bool IsDpi;
+        public string Title, XTitle; public Decision D; public double Current; public bool IsDpi, Beyond;
         public Func<double, string> Name;                       // 档位显示名
         public string[] Head; public List<string[]> Rows; public List<string> Notes = new List<string>();
         public Dictionary<double, List<PointF[]>> Paths;
@@ -43,12 +43,13 @@ namespace DpiFinder
                 v.Notes.Add(string.Format("{0}：用时{1}。{2}", name(l), d.Slower[i] < .01 ? "和最好的一档几乎一样" : "比最好的一档多约 " + Pct(d.Slower[i]),
                     why.Count > 0 ? "轨迹显示" + string.Join("；", why) + "。" : "轨迹没有明显差别。"));
             }
-            if (d.Outside) v.Notes.Insert(0, isDpi || !Fps.AtLimit(d)
+            bool limit = !isDpi && d.AtEdge && Fps.AtLimit(d); v.Beyond = d.Beyond || limit;
+            if (v.Beyond) v.Notes.Insert(0, !limit
                 ? "再测一次，程序会自动移动范围。"
                 : "这已经是程序能测的极限。请以它为起点，再按手感微调。");
             else if (d.Preliminary) v.Unsure = "只测了一次，再测一次才能算出把握。";
-            if (!d.Outside && d.Preliminary) v.Notes.Insert(0, "最好改天再测一次，多次成绩会自动合并。");
-            else if (!d.Outside && !d.Reliable) v.Notes.Insert(0, d.Prob.Min() > .5 ? "各档差别很小，速度对你影响不大，不用再测。" : d.Enough ? "已经测得够多，再测多半也差不了多少，可以直接用。" : "把握还不够，再测一次会更准。");
+            if (!v.Beyond && d.Preliminary) v.Notes.Insert(0, "最好改天再测一次，多次成绩会自动合并。");
+            else if (!v.Beyond && !d.Reliable) v.Notes.Insert(0, d.Prob.Min() > .5 ? "各档差别很小，速度对你影响不大，不用再测。" : d.Enough ? "已经测得够多，再测多半也差不了多少，可以直接用。" : "把握还不够，再测一次会更准。");
             return v;
         }
 
@@ -139,8 +140,8 @@ namespace DpiFinder
         float Paint_(Graphics g, int width, bool paint)
         {
             float s = Ui.Scale(this), x = 40 * s, w = width - 80 * s, y = 32 * s; var d = v.D; string maybe = v.Unsure != null ? " 可能" : " ";
-            y += Ui.Draw(g, d.Outside ? "你可能适合更" + (d.Faster ? "快" : "慢") + "的速度" : d.Lo == d.Hi && d.RangeHigh / d.RangeLow < 1.05 ? Rough(d.Best) + maybe + "最适合你" : (v.IsDpi ? Rough(d.RangeLow) + " 到 " + Rough(d.RangeHigh) : Rough(d.RangeHigh) + " 到 " + Rough(d.RangeLow)) + (maybe == " " ? " 都" : maybe) + "适合你", Ui.Text(28 * s, true), Ui.Ink, x, y) + 6 * s;
-            y += Ui.Draw(g, d.Outside ? "测过的速度里，" + Rough(d.Best) + " 附近用时最短。"
+            y += Ui.Draw(g, v.Beyond ? "你可能适合更" + (d.Faster ? "快" : "慢") + "的速度" : d.Lo == d.Hi && d.RangeHigh / d.RangeLow < 1.05 ? Rough(d.Best) + maybe + "最适合你" : (v.IsDpi ? Rough(d.RangeLow) + " 到 " + Rough(d.RangeHigh) : Rough(d.RangeHigh) + " 到 " + Rough(d.RangeLow)) + (maybe == " " ? " 都" : maybe) + "适合你", Ui.Text(28 * s, true), Ui.Ink, x, y) + 6 * s;
+            y += Ui.Draw(g, v.Beyond ? "测过的速度里，" + Rough(d.Best) + " 附近用时最短。"
                 : v.Unsure != null ? "目前 " + Rough(d.Best) + " 附近用时最短。" + v.Unsure
                 : v.Current > 0 && Recommendation.Keep(d, v.Current) ? string.Format("现在的速度不用改，有 {0:0}% 的把握，用时与你的最好水平相差不到 5%。", Math.Min(99, d.ProbAt(v.Current) * 100))
                 : string.Format("建议从 {0} 开始，有 {1:0}% 的把握，用时与你的最好水平相差不到 5%。", v.IsDpi ? Recommendation.Settle(d) + " DPI" : Rough(d.Best), Math.Min(99, d.ProbAt(v.IsDpi ? Recommendation.Settle(d) : d.Best) * 100)), Ui.Text(15 * s), Ui.Dim, x, y, w) + 16 * s;

@@ -28,11 +28,13 @@ namespace DpiFinder
         public bool Preliminary;          // 数据太少，只能算初步结果
         public bool Enough;               // 还不够可靠，但再测多半也差不了多少
         /// <summary>不用再测：已经可靠，或再测也差不了多少。</summary>
-        public bool Settled { get { return Reliable || Enough && !Outside && !Preliminary; } }
+        public bool Settled { get { return Reliable || Enough && !Preliminary; } }
         public double Worth = 0.05;       // 换过去至少要多出这么多把握，才值得重新适应
-        public bool Outside;              // 最好的一档就在测试范围边缘，真正的最佳值可能在范围外
+        public bool Outside;              // 最佳值有两成以上的可能在测试范围外：不能算可靠
+        public bool AtEdge;               // 有六成以上的可能在范围外：才值得告诉用户。只测一次时，两成的门槛会让七成人白担心
+        public bool Beyond { get { return AtEdge && !Settled; } }      // 提示用户再测一次，让范围移过去
         public bool Reliable { get { return Confidence >= Need && !Outside && !Preliminary; } }
-        /// <summary>Outside 时，真正的最佳值在更快还是更慢的方向。</summary>
+        /// <summary>最佳值在范围外时，真正的最佳值在更快还是更慢的方向。</summary>
         public bool Faster { get { return Best > Math.Sqrt(Levels[0] * Levels[Levels.Length - 1]); } }
         public bool EdgeLow { get { return Lo == 0; } }
         public bool EdgeHigh { get { return Hi == Levels.Length - 1; } }
