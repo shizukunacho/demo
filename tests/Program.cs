@@ -143,6 +143,7 @@ static class Program
         foreach (double wide in new[] { 1.2, 1.5, 2.5 }) for (double b = 250; b <= 4500; b *= 1.03)
         { double q = DailyPlan.BetterDpi(36000, b, 1); var set = DailyPlan.Arms(q, b, b / Math.Sqrt(wide), b * Math.Sqrt(wide)); armsFit &= set.Count >= 2 && set.Max() <= 11 && DailyPlan.BetterDpi(q, b, set.Count) == 0; }
         Check(armsFit, "日常监测前建议的 DPI，调好后都能直接开始");
+        Check(DailyPlan.SmoothDpi(800, new[] { 8, 12, 14 }) == 1600 && DailyPlan.SmoothDpi(1600, new[] { 6, 8, 10 }) == 0 && DailyPlan.SmoothDpi(5000, new[] { 14 }) == 10000, "监测会让指针跳像素时，建议调到常见的 DPI");
 
         // 日常监测：同一天的两段必须是不同的档，各档出现次数接近
         var s3 = new Store { Dpi = 1600 }; s3.Monitor.Arms = new List<int> { 4, 6, 8 }; bool differ = true; var used = new List<int>();

@@ -391,12 +391,16 @@ namespace DpiFinder
             if (!DpiReady()) return;
             // 有没做完的数据就接着做
             if (Store.Monitor.Arms.Count > 0 && Store.Days.Count > 0 && !Store.Monitor.Announced
-                && Store.Days.All(d => Math.Abs(d.Level - Store.Dpi * Units.Multiplier(d.Speed)) < 1)
-                && UiDialog.Ask(this, "接着上次继续吗？", "上次的监测数据还在，可以接着积累。选“重新开始”会清空这些数据。", "接着监测", "重新开始"))
-            { Monitor.Start(null); return; }
+                && Store.Days.All(d => Math.Abs(d.Level - Store.Dpi * Units.Multiplier(d.Speed)) < 1))
+            {
+                int k = UiDialog.Pick(this, "接着上次继续吗？", "上次的监测数据还在，可以接着积累。选“重新开始”会清空这些数据。", "接着监测", "重新开始");
+                if (k == 1) Monitor.Start(null);
+                if (k != 2) return;
+            }
 
             var s = ShortTest.Analyse(Store.Desktop);
             if (s == null) { UiDialog.Tell(this, "先做一次桌面点击测试", "日常监测会在桌面测试给出的范围内比较，所以要先测一次。"); return; }
+            if (s.Beyond) { UiDialog.Tell(this, "先再做一次桌面点击测试", "上次的结果显示，最适合你的速度可能在测试范围以外。现在就监测几周，可能根本没比较到它。"); return; }
             var arms = DailyPlan.Arms(Store.Dpi, s.Best, s.RangeLow, s.RangeHigh);
             double fit = DailyPlan.BetterDpi(Store.Dpi, s.Best, arms.Count);
             if (fit > 0)
@@ -404,12 +408,13 @@ namespace DpiFinder
                 UiDialog.Tell(this, "请先把鼠标调到 " + fit + " DPI", "按现在的 " + Store.Dpi + " DPI，Windows 调不出合适的几档速度来比较。在鼠标上调好后，更新右侧的数字，再开始监测。");
                 return;
             }
-            string msg = "每天随机用一到三档指针速度，都在你的合适区间附近。当天再换档时，会等你离开电脑 20 分钟以上，不打断操作。\n\n"
+            int had = DailyPlan.Dates(Store.Days); double smooth = DailyPlan.SmoothDpi(Store.Dpi, arms);
+            string msg = (had > 0 ? "注意：之前 " + had + " 天的监测数据" + (rec.FromDaily ? "和结论" : "") + "会清空。\n\n" : "") + "每天随机用一到三档指针速度，都在你的合适区间附近。当天再换档时，会等你离开电脑 20 分钟以上，不打断操作。\n\n"
                 + "只统计点击前的鼠标移动，每档只存一组汇总数字。不记录键盘、窗口和屏幕内容，不联网。\n\n"
                 + "遇到全屏游戏会自动暂停。停止或退出后，恢复你原来的设置。"
                 + (AutoStart ? "" : "\n\n电脑重启后，要再打开本程序才会继续。也可以勾选“开机自动启动”。")
                 + (UserAccel ? "\n\n期间会临时关闭“提高指针精确度”，否则各档无法比较。" : "")
-                + (arms.Max() > 10 ? "\n\n部分档位会让指针跳像素。先把鼠标调到 " + Units.RoundDpi(Store.Dpi * Units.Multiplier(arms.Max())) + " DPI 以上再开始，结果更准。" : "");
+                + (smooth > 0 ? "\n\n部分档位会让指针跳像素。先把鼠标调到 " + smooth + " DPI 再开始，结果更准。" : "");
             if (UiDialog.Ask(this, "开始日常监测？", msg, "开始监测", "取消")) Monitor.Start(arms);
         }
 
@@ -434,11 +439,11 @@ namespace DpiFinder
                 : string.Format("Windows 指针速度 {0} / 20，相当于 {1:0} DPI", Store.Original != null ? Store.Original.Speed : Native.PointerSpeed, CurrentLevel);
 
             int days = DailyPlan.Dates(Store.Days);
-            status[2] = Monitor.Running ? Monitor.Status ?? "监测中" : days > 0 ? "已停止，有 " + days + " 天数据" : "还没开始";
             fpsButton.Enabled = g.Plays;
             monitorButton.Text = Monitor.Running ? "停止" : "开始"; monitorButton.Look = Monitor.Running ? Look.Quiet : Look.Primary;
             tray.Text = Monitor.Running ? "DPI Finder：监测中" : "DPI Finder";
             rec = Recommendation.Build(Store, CurrentLevel, Screen.PrimaryScreen.Bounds.Width);
+            status[2] = Monitor.Running ? Monitor.Status ?? "监测中" : rec.FromDaily ? "已完成，共 " + days + " 天，" + (rec.DailyReliable ? "结论可靠" : "没分出高下") : days > 0 ? "已停止，有 " + days + " 天数据" : "还没开始";
             status[0] = Describe(Store.Desktop, rec.Desktop, false, rec.FromDaily); status[1] = g.Plays ? Describe(Store.Fps, rec.Fps, rec.FpsAtLimit, false) : "先在右边选择游戏";
             ShowAdvice(rec, g);
             turn.Look = rec.NeedTurn && figures.Count > 0 ? Look.Primary : Look.Quiet;

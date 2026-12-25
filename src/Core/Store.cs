@@ -48,6 +48,7 @@ namespace DpiFinder
         [DataMember] public List<int> Arms;
         [DataMember] public List<int> Queue;
         [DataMember] public bool Announced;    // 已提示过结论
+        [DataMember] public string Manual;     // 用户这一天手动改过速度，当天不再干预。要存盘，否则重开程序又会改回去
 
         public MonitorState() { Defaults(default(StreamingContext)); }
         [OnDeserializing] void Defaults(StreamingContext c) { Arms = new List<int>(); Queue = new List<int>(); }

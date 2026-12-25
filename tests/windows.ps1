@@ -166,6 +166,12 @@ Check ([Spi]::Speed() -eq 7 -and $null -eq (Read-Data).Original) "speed chosen a
 $r = (Get-ItemProperty $run).DpiFinder
 Check ($r -eq "`"$release`" --tray") "start with Windows follows the moved program: $r"
 End $p; Remove-ItemProperty $run DpiFinder; [Spi]::SetSpeed($before)
+# 监测当天用户手动改成 5：当天不再干预，重开程序也不能改回去
+Seed '{"Dpi":800,"DpiKnown":true,"Monitor":{"Running":true,"Arms":[8,10,12],"Queue":[]}}'
+$p = Start-Process $release '--tray' -PassThru; Start-Sleep 5; $m = [Spi]::Speed(); [Spi]::SetSpeed(5); Start-Sleep 5; $a = [Spi]::Speed(); End $p
+$p = Start-Process $release '--tray' -PassThru; Start-Sleep 6; $b = [Spi]::Speed(); End $p
+Check ($m -in 8, 10, 12 -and $a -eq 5 -and $b -eq 5) "speed changed by hand while monitoring is left alone that day: monitoring $m, by hand $a, after reopening $b"
+[Spi]::SetSpeed($before); [Spi]::SetAccel(6, 10, 1)
 
 # 3a. 常驻三周也不能越用越慢：句柄、画图对象、内存不增长，后台占用很低
 [Spi]::SetSpeed(9); Seed '{"Dpi":800}'; Remove-Item soak.txt -ErrorAction Ignore

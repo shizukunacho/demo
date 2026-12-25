@@ -187,10 +187,13 @@ namespace DpiFinder
         /// 鼠标 DPI 合不合适做监测。Windows 最慢的几档之间相差一倍，DPI 太高时只能用到这几档，比较不出细微差别；
         /// DPI 太低时，调到最快也不够快。不合适时返回应该调到的 DPI，合适时返回 0。
         /// </summary>
-        public static double BetterDpi(double dpi, double best, int arms) { 
-            if (arms >= 2 && dpi <= 4 * best) return 0;
-            return Recommendation.Common.Where(q => q >= best * 1.35).DefaultIfEmpty(Units.RoundDpi(best * 1.5)).First();      // 优先用鼠标上常见的档位
-        }
+        public static double BetterDpi(double dpi, double best, int arms) { return arms >= 2 && dpi <= 4 * best ? 0 : CommonFrom(best * 1.35, best * 1.5); }
+
+        /// <summary>最快一档要放大计数、指针会跳像素时，建议先调到的 DPI；不需要时返回 0。</summary>
+        public static double SmoothDpi(double dpi, IList<int> arms) { double top = dpi * Units.Multiplier(arms.Max()); return top <= dpi ? 0 : CommonFrom(top, top); }
+
+        // 优先用鼠标上常见的档位
+        static double CommonFrom(double least, double otherwise) { return Recommendation.Common.Where(q => q >= least).DefaultIfEmpty(Units.RoundDpi(otherwise)).First(); }
 
         public static Decision Analyse(IList<DayRecord> days)
         {
@@ -213,7 +216,7 @@ namespace DpiFinder
                 Nuisance = (trend ? new[] { dates.IndexOf(d.Date) - mid } : new double[0]).Concat(later ? new[] { second[i] ? .5 : -.5 } : new double[0]).ToArray(),
                 Group = d.Date,
             }).ToList());
-            if (decision != null) { decision.Need = Reliable; decision.Worth = 0.02; }      // 监测期间各档都用过，换过去不用重新适应
+            if (decision != null) { decision.Need = Reliable; if (decision.Reliable) decision.Worth = 0.02; }      // 监测期间各档都用过，换过去不用重新适应。没分出高下时，差两三个点不值得改设置
             return decision;
         }
 
@@ -266,6 +269,7 @@ namespace DpiFinder
         // 灵敏度小到游戏里不好设时，手感相同的另一组数值；EasySpeed 是保持桌面速度要用的 Windows 指针速度，调不到时为 0
         public double EasyDpi, EasySens; public int EasySpeed;
         public bool NeedTurn;      // 还没有这个游戏的系数，要先在游戏里测转一圈，才能给出灵敏度
+        public bool DailyReliable; // 日常监测做完了，而且结论可靠
         public bool TurnTooFast;   // 还没测 FPS，但现在转一圈的距离短得没法瞄准
 
         /// <param name="current">当前等效 DPI（DPI × Windows 倍率）</param>
@@ -276,6 +280,7 @@ namespace DpiFinder
             var daily = DailyPlan.Analyse(s.Days);
             r.Desktop = shortTest;
             r.FromDaily = daily != null && DailyPlan.Finished(s.Days, daily);
+            r.DailyReliable = r.FromDaily && daily != null && daily.Reliable;
             var d = r.FromDaily ? daily : shortTest;
             double gameDpi = s.Dpi;
             if (d != null)

@@ -28,7 +28,6 @@ namespace DpiFinder
         double lastMove; bool on, rested; int unsaved, others;     // others：其他鼠标的点击次数；rested：刚休息完，还没换档
         /// <summary>监测的速度正在生效。只有这时才接收鼠标消息，暂停期间不占用任何资源。</summary>
         bool Applied { get { return on; } set { if (value == on) return; on = value; if (on) mouse.Input += OnRaw; else mouse.Input -= OnRaw; } }
-        string manualDay;                 // 用户当天手动改过速度，当天不再干预
 
         public event Action<string> Notify;
         public event Action Changed;
@@ -57,7 +56,7 @@ namespace DpiFinder
                 store.Monitor = new MonitorState { Arms = arms };
                 store.Days.Clear();
             }
-            store.Monitor.Running = true; manualDay = null;
+            store.Monitor.Running = true; store.Monitor.Manual = null;
             store.Save();
             Attach();
         }
@@ -115,14 +114,14 @@ namespace DpiFinder
                 SetStatus("已自动暂停（全屏程序或测试运行中）");
                 return;
             }
-            if (manualDay == Today) { SetStatus("你今天手动改过鼠标设置，明天再继续"); return; }
+            if (store.Monitor.Manual == Today) { SetStatus("你今天手动改过鼠标设置，明天再继续"); return; }
             var day = Day;
             if (Applied && day != null && (Native.PointerSpeed != day.Speed || Native.AccelOn))
             {
                 // 尊重用户的手动改动，另一项恢复原样，今天不再记录
                 if (Native.PointerSpeed == day.Speed) Native.PointerSpeed = store.Original.Speed;
                 else if (!Native.AccelOn) Native.PointerAccel = store.Original.Accel;
-                store.Original = null; Applied = false; manualDay = Today; buffer.Clear(); store.Save();
+                store.Original = null; Applied = false; store.Monitor.Manual = Today; buffer.Clear(); store.Save();
                 Say("检测到你改了鼠标设置，今天不再记录，明天继续。");
                 return;
             }
@@ -164,7 +163,7 @@ namespace DpiFinder
             if (!DailyPlan.Finished(store.Days, d)) return false;
             store.Monitor.Announced = true;
             Stop();
-            Say(d != null && d.Reliable ? "日常监测已有可靠结论，指针速度已恢复原样。打开程序查看方案。" : "监测已满 " + DailyPlan.MaxDays + " 天，没有哪一档明显更好。打开程序查看方案。");
+            Say(d != null && d.Reliable ? "日常监测已有可靠结论，指针速度已恢复原样。打开程序查看方案。" : "监测已满 " + DailyPlan.MaxDays + " 天，几档速度没有分出高下，指针速度已恢复原样。打开程序查看目前最合适的方案。");
             return true;
         }
 
