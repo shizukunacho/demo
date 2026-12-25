@@ -83,6 +83,7 @@ Seed '{"Dpi":36000,"DpiKnown":true,"Game":"三角洲行动","Sens":3}'
 $p = Start-Process $debug '--bot turn' -PassThru; Start-Sleep 14; Shot 'turn-high'; End $p
 $c = if (Test-Path turn.txt) { Get-Content turn.txt } else { 'none' }
 Check ($c -eq '0.85') "with a 36000 DPI mouse one full turn is $c cm (expected 0.85)"
+Seed '{"Dpi":800,"Game":"其他游戏","Sens":1.5}'
 
 # 1c. 在另一个程序的全屏窗口里转圈，输入由外部发送。先同样权限，再让本程序用普通权限、“游戏”用管理员权限
 Set-Content game.ps1 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = "None"; WindowState = "Maximized"; TopMost = $true; Text = "game" }; [void]$f.ShowDialog()'
