@@ -93,7 +93,7 @@ namespace DpiFinder
             }
             Ui.Draw(g, Cm > 0 ? "转一圈 " + CmText + " 厘米" : "切到游戏，连续转两圈", Ui.Text(20 * s, true), Ui.Ink, 32 * s, 160 * s);
             string[] lines = Cm > 0 ? new[] { "两圈的结果一致。采用后会填到“转一圈”里。", "请确认“游戏内灵敏度”填的是刚才测的那个值。",
-                    Cm < 5 ? "这是按 " + dpi + " DPI 算的。如果刚才手移动得更远，请先用尺子测一下 DPI。" : "" }
+                    Cm < 5 ? "这是按 " + dpi + " DPI 算的。如果刚才手移动得更远，请先用尺子测一下 DPI。" : "以后在游戏里改了视野、显示器距离系数等设置，要重新测。" }
                 : new[] { "进训练场，不要开镜，准星对准一个小物体，点左键。", "只朝一个方向转满一圈，对准同一个物体再点左键。再转一圈，再点一次。", "两圈一致时会响一声提示音，然后切回这里。" };
             if (note != "" && Cm == 0) Ui.Draw(g, note, Ui.Text(14 * s), Ui.Warn, 32 * s, 296 * s, (admin.Visible ? 316 : 496) * s);
             for (int i = 0; i < lines.Length; i++) Ui.Draw(g, lines[i], Ui.Text(14 * s), Ui.Dim, 32 * s, (200 + 26 * i) * s);

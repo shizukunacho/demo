@@ -120,7 +120,7 @@ static class Program
         var high = Filled(36000, 1); high.Desktop.Clear(); high.Game = "CS2 / CS:GO"; high.Sens = 0.025;
         var fpsOnly = Recommendation.Build(high, 36000, 1920); high.Desktop = Filled(36000, 1).Desktop; var full = Recommendation.Build(high, 36000, 1920);
         var first = ShortTest.FirstLevels(36000);
-        Check(first[0] >= 400 && first.Last() <= 3300 && fpsOnly.Lowered && fpsOnly.Dpi == 1600 && Near(fpsOnly.Sens * fpsOnly.Dpi, fpsOnly.Edpi, .01) && Near(fpsOnly.PlainSens * 36000, fpsOnly.Edpi, .01)
+        Check(first[0] >= 400 && first.Last() <= 3300 && fpsOnly.Lowered && fpsOnly.Dpi == 1600 && Near(fpsOnly.Sens * fpsOnly.Dpi, fpsOnly.Edpi, .01) && Near(fpsOnly.PlainSens * 36000, fpsOnly.Edpi, fpsOnly.Edpi * .01)
             && Units.SensText(280 / 36000.0) == "0.00778" && Units.SensText(1.2222) == "1.222" && full.Dpi <= 2400 && Near(full.Sens * full.Dpi, full.Edpi, .01)
             && DailyPlan.BetterDpi(36000, 1200, 2) == 2400 && DailyPlan.BetterDpi(1600, 1200, 3) == 0,
             $"鼠标 36000 DPI：第一次测 {first[0]} 到 {first.Last()}，只测 FPS 时建议 {fpsOnly.Dpi} DPI × {Units.SensText(fpsOnly.Sens)}（不降 DPI 就要设成 {Units.SensText(fpsOnly.PlainSens)}），测完桌面建议 {full.Dpi} DPI × {Units.SensText(full.Sens)}");
@@ -155,11 +155,16 @@ static class Program
             double level = one.HasDesktop ? one.Level : s.Dpi * Units.Multiplier(speed), wasSens = s.Sens;
             if (one.Dpi > 0) s.Dpi = one.Dpi; if (one.Speed > 0) speed = one.Speed; s.Sens = one.Sens; s.TurnFollows();
             if (one.Raised || one.Lowered) { movedPlans++; if (Math.Abs(Math.Log(s.Dpi * Units.Multiplier(speed) / level)) > Math.Log(1.23) && !one.PointerSlower || speed > 10 || one.Raised && s.Dpi < one.MinDpi && s.Dpi < 6400) bad += "\n  速度没保持：" + who + $" → {s.Dpi} × {speed}"; }
+            int digits = Game.Find(s.Game).MaxDigits; if (!Units.SameSens(s.Sens, wasSens) && Math.Abs(Math.Round(s.Sens, digits) - s.Sens) > 1e-9) bad += "\n  游戏里填不进去：" + who + " → " + s.Sens;
             var two = Recommendation.Build(s, s.Dpi * Units.Multiplier(speed), wide);
             if (two.Dpi > 0 && Math.Abs(two.Dpi - s.Dpi) >= 1 || two.Speed > 0 && two.Speed != speed || !Units.SameSens(two.Sens, s.Sens) || !Near(one.Sens * s.Dpi, one.Edpi, one.Edpi * .001))
                 bad += "\n  采用后又要改：" + who + $" → {s.Dpi} × {Units.SensText(s.Sens)}，指针 {speed} → {two.Dpi} × {Units.SensText(two.Sens)}，指针 {two.Speed}";
         }
         Check(bad == "" && plans > 200 && movedPlans > 20, $"随机 {plans} 种用户采用方案后都不用再改，其中 {movedPlans} 种为瞄准换了 DPI{string.Concat(bad.Take(1500))}");
+        // 灵敏度要能填进游戏：三角洲和守望先锋最多两位小数，Apex 尽量一位；够准时不多给位数
+        Func<string, double, double, double> fill = (n, v, now) => Game.Find(n).Settable(v, now);
+        Check(fill("三角洲行动", 2.0169, 3) == 2.02 && fill("三角洲行动", .0896, 3) == .09 && fill("守望先锋 2", 4.0748, 0) == 4.07 && fill("Apex Legends", 1.222, 0) == 1.2 && fill("Apex Legends", .347, 0) == .35
+            && fill("Valorant", .3842, 0) == .384 && fill("CS2 / CS:GO", 1.2224, 0) == 1.22 && fill("CS2 / CS:GO", .02778, 0) == .028 && fill("CS2 / CS:GO", 1.2341, 1.234) == 1.234, "建议的灵敏度都能直接填进游戏，和现在几乎一样时不改");
         // 换游戏：各记各的，来回切换不丢；换 DPI 时别的游戏要一起换算；旧版本的数据能接着用
         var gs = Filled(800, 1); gs.Game = "三角洲行动"; gs.Sens = 3; gs.TurnMeasured(38.1); double gy = gs.CustomYaw;
         gs.SwitchGame("CS2 / CS:GO"); bool blank = gs.Sens == 0 && gs.CustomYaw == 0 && gs.CustomCm == 0; gs.Sens = 1.2;
@@ -167,7 +172,7 @@ static class Program
         var gr = Recommendation.Build(gs, gs.Dpi, 1920); var cs = gs.Games.Single(x => x.Name == "CS2 / CS:GO"); double gd = gr.Dpi > 0 ? gr.Dpi : 800, csNew = gr.SensFor(cs, 800);
         // 照着改完再切到 CS2，不能又要求改；两个游戏的手感也要一致
         var csStore = new Store { Dpi = gd, Game = cs.Name, Sens = csNew, Desktop = gs.Desktop, Fps = gs.Fps }; var csOwn = Recommendation.Build(csStore, gd, 1920);
-        bool settled = Units.SameSens(csOwn.Sens, csNew) && csOwn.Dpi == gd && Near(csOwn.Cm360, gr.Cm360, .1);
+        bool settled = Units.SameSens(csOwn.Sens, csNew) && csOwn.Dpi == gd && Near(csOwn.Cm360, gr.Cm360, gr.Cm360 * .01);
         gs.Sens = 0; var noSens = Recommendation.Build(gs, gs.Dpi, 1920);
         string oldFile = Path.GetTempFileName(); File.WriteAllText(oldFile, "{\"Dpi\":800,\"Game\":\"CS2 / CS:GO\",\"Sens\":1.2,\"CustomCm\":38.1,\"CustomYaw\":0.01,\"CustomGame\":\"三角洲行动\"}");
         var oldGames = Store.Load(oldFile); bool kept = oldGames.Sens == 1.2 && oldGames.CustomYaw == 0; oldGames.SwitchGame("三角洲行动"); kept &= oldGames.CustomYaw == .01 && oldGames.Sens == 0; File.Delete(oldFile);

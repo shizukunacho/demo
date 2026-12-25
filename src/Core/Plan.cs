@@ -7,16 +7,25 @@ namespace DpiFinder
     public sealed class Game
     {
         public string Name; public double Yaw;   // 灵敏度为 1 时每个鼠标计数转动的角度
-        public Game(string n, double y) { Name = n; Yaw = y; }
+        public int Digits, MaxDigits;            // 灵敏度一般填几位小数、最多能填几位
+        public Game(string n, double y, int digits, int max) { Name = n; Yaw = y; Digits = digits; MaxDigits = max; }
+
+        /// <summary>换成游戏里能填的灵敏度，位数尽量少。误差不到 1%（只能一位时 3%）感觉不出来；和现在的几乎一样时，就用现在的。</summary>
+        public double Settable(double v, double now)
+        {
+            if (v <= 0 || Units.SameSens(v, now)) return v <= 0 ? v : now;
+            for (int n = Digits; n < MaxDigits; n++) { double x = Math.Round(v, n); if (x > 0 && Math.Abs(x / v - 1) <= (n == 1 ? 0.03 : 0.01)) return x; }
+            return Math.Max(Math.Round(v, MaxDigits), Math.Pow(10, -MaxDigits));
+        }
         public override string ToString() { return Name; }
 
         public static readonly Game[] All =
         {
-            new Game("不玩 FPS 游戏", 0),
-            new Game("CS2 / CS:GO", 0.022), new Game("Valorant", 0.07),
-            new Game("Apex Legends", 0.022), new Game("守望先锋 2", 0.0066),
-            new Game("三角洲行动", 0),      // 网上的换算系数互相矛盾（0.0056 到 0.03），所以让用户在游戏里实测
-            new Game("其他游戏", 0),
+            new Game("不玩 FPS 游戏", 0, 2, 5),
+            new Game("CS2 / CS:GO", 0.022, 2, 5), new Game("Valorant", 0.07, 2, 3),
+            new Game("Apex Legends", 0.022, 1, 2), new Game("守望先锋 2", 0.0066, 2, 2),
+            new Game("三角洲行动", 0, 2, 2),      // 网上的换算系数互相矛盾（0.0056 到 0.03），显示器距离系数等设置也会影响它，所以让用户在游戏里实测
+            new Game("其他游戏", 0, 2, 5),
         };
         public static Game Find(string name) { return All.FirstOrDefault(g => g.Name == name) ?? (name.StartsWith("其他") ? All[All.Length - 1] : All[0]); }   // 旧版本里叫“其他（填写 cm/360）”
         public bool Plays { get { return this != All[0]; } }
@@ -330,7 +339,13 @@ namespace DpiFinder
                 if (f == null && s.Sens > 0 && times <= 4 && times >= 0.25) { r.Edpi = s.Dpi * s.Sens; r.Sens = r.Edpi / gameDpi; }
                 else r.NeedTurn = true;
             }
-            if (r.Sens > 0 && !r.DesktopAtEdge && !(r.FpsAtEdge && !r.FpsAtLimit)) r.FitAiming(gameDpi, d != null ? r.Level : current, s.Sens, screenWidth);
+            if (r.Sens > 0 && !r.DesktopAtEdge && !(r.FpsAtEdge && !r.FpsAtLimit)) r.FitAiming(gameDpi, d != null ? r.Level : current, s.Sens, game.MaxDigits, screenWidth);
+            if (r.Sens > 0)
+            {
+                // 其余数值都按真正填进游戏的灵敏度算
+                r.Sens = game.Settable(r.Sens, s.Sens); r.Edpi = r.Sens * (r.Dpi > 0 ? r.Dpi : s.Dpi);
+                if (yaw > 0) r.Cm360 = Units.Cm360(r.Edpi, yaw);
+            }
             return r;
         }
 
@@ -339,13 +354,13 @@ namespace DpiFinder
         {
             double dpi = Dpi > 0 ? Dpi : oldDpi, yaw = g.RealYaw, cm = g.Sens > 0 && yaw > 0 ? Units.Cm360(oldDpi * g.Sens, yaw) : 0;
             bool aim = Fps != null && Cm360 > 0 && yaw > 0 && !(FpsAtEdge && !FpsAtLimit) && (cm <= 0 || !Keep(Fps, 360 / cm));
-            return aim ? Units.Edpi(Cm360, yaw) / dpi : g.Sens * oldDpi / dpi;
+            return Game.Find(g.Name).Settable(aim ? Units.Edpi(Cm360, yaw) / dpi : g.Sens * oldDpi / dpi, g.Sens);
         }
 
         /// <summary>DPI 不适合瞄准时，换一个合适的，灵敏度和 Windows 指针速度一起配好，瞄准和桌面的手感都不变。</summary>
-        void FitAiming(double dpi, double level, double sens, int screenWidth)
+        void FitAiming(double dpi, double level, double sens, int digits, int screenWidth)
         {
-            bool low = dpi * 1.25 < MinDpi, high = dpi > 3200 && (Sens < 0.05 || Sens < sens / 5);      // 每个计数超过 1.25 个像素才值得为它改设置
+            bool low = dpi * 1.25 < MinDpi, high = dpi > 3200 && (Sens < (digits <= 2 ? 0.1 : 0.05) || Sens < sens / 5);      // 每个计数超过 1.25 个像素、灵敏度每格差一成以上，才值得为它改设置
             if (!low && !high) return;
             bool wild = Units.TooFast(level, screenWidth);         // 桌面指针本来就快得没法用，不必保持
             double least = Math.Max(low ? MinDpi : Math.Max(1600, MinDpi), wild ? 0 : level / 1.15);      // 不低于桌面速度，指针才不会跳像素

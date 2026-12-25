@@ -192,7 +192,7 @@ namespace DpiFinder
             if (newSens) manual.Add(Store.Sens > 0 ? "在游戏里把灵敏度从 " + Units.SensText(Store.Sens) + " 改为 " + Units.SensText(r.Sens) : "在游戏里把灵敏度设为 " + Units.SensText(r.Sens));
             if (Math.Abs(newDpi - Store.Dpi) >= 1)
                 foreach (var x in Store.Games.Where(x => x.Sens > 0 && !Units.SameSens(r.SensFor(x, Store.Dpi), x.Sens)).Take(4))
-                    manual.Add("也玩" + (x.Name[0] < 128 ? " " + x.Name + " " : x.Name) + "的话，把那边的灵敏度从 " + Units.SensText(x.Sens) + " 改为 " + Units.SensText(r.SensFor(x, Store.Dpi)));
+                    manual.Add("也玩" + (x.Name[0] < 128 ? " " : "") + x.Name + (x.Name[x.Name.Length - 1] < 128 ? " " : "") + "的话，把那边的灵敏度从 " + Units.SensText(x.Sens) + " 改为 " + Units.SensText(r.SensFor(x, Store.Dpi)));
             if (Native.PointerSpeed != speed) auto.Add("把 Windows 指针速度从 " + Native.PointerSpeed + " 设为 " + speed);
             if (Native.AccelOn) auto.Add("关闭“提高指针精确度”，让光标移动的距离只由鼠标决定");
             return (r.HasDesktop || fps) && !(r.HasDesktop && r.DesktopAtEdge) && !(fps && r.FpsAtEdge && !r.FpsAtLimit) && manual.Count + auto.Count > 0;
@@ -208,6 +208,7 @@ namespace DpiFinder
             string body = (manual.Count > 0 ? "请先自己完成：\n· " + string.Join("\n· ", manual) + "\n" + (swap == "" ? "" : swap + "\n") + "\n" : "")
                 + (auto.Count > 0 ? "点“" + yes + "”后，程序会：\n· " + string.Join("\n· ", auto) + "\n以后想改回来，可以到 Windows 的鼠标设置里调整。\n\n" : "Windows 的设置不用改。\n\n")
                 + (r.NeedTurn && Math.Abs(newDpi - Store.Dpi) >= 1 ? "然后点右侧“在游戏里测”，按算出的数改游戏灵敏度，否则游戏里会" + Times(Store.Dpi / newDpi) + "。\n\n" : "")
+                + (g.Custom && newSens && r.Cm360 > 0 && !r.NeedTurn ? string.Format("改好后转一圈应为 {0:0.0} cm，可再点“在游戏里测”核对。\n\n", r.Cm360) : "")
                 + "刚换速度会不习惯，请先用几天再判断。";
             if (!UiDialog.Ask(this, "采用这个方案", body, yes, "取消")) return;
             if (auto.Count > 0 && !Native.SavePointer(speed))
@@ -506,12 +507,12 @@ namespace DpiFinder
                     : r.FpsAtEdge ? r.FpsAtLimit ? "瞄准时，程序能测的最" + (r.FpsFaster ? "快" : "慢") + "一档成绩最好。请以此为起点按手感微调。" : Beyond("瞄准", r.FpsFaster)
                     : r.FpsPreliminary ? string.Format("瞄准时转一圈 {0:0} 到 {1:0} cm 可能都合适{2}。{3}", r.CmLow, r.CmHigh, r.KeepFps ? "，现在的手感可以先不改" : "", r.NeedTurn ? "" : "只测了一次，再测一次才能算出把握。")
                     : string.Format("{3}转一圈 {0:0} 到 {1:0} cm 都合适{2}。", r.CmLow, r.CmHigh, r.FpsAlsoFine ? Math.Abs(useDpi - Store.Dpi) < 1 || Store.Sens <= 0 ? "，现在的手感也在其中，不想改可以不改"
-                        : "。想保持现在的手感，灵敏度设为 " + Units.SensText(Store.Dpi * Store.Sens / useDpi) + " 也可以" : !r.KeepFps ? "" : Units.SameSens(r.Sens, Store.Sens) || r.Edpi <= 0 ? "，现在的手感不用改"
+                        : "。想保持现在的手感，灵敏度设为 " + Units.SensText(g.Settable(Store.Dpi * Store.Sens / useDpi, Store.Sens)) + " 也可以" : !r.KeepFps ? "" : Units.SameSens(r.Sens, Store.Sens) || r.Edpi <= 0 ? "，现在的手感不用改"
                         : "。现在的手感不用改，但换 DPI 后要把灵敏度改为 " + Units.SensText(r.Sens),
                         r.NeedTurn ? "瞄准时" : string.Format("瞄准测试有 {0:0}% 的把握，这个手感够好；", Math.Min(99, r.FpsConfidence * 100))));
             }
             if (moved)
-                a.Add((r.Raised ? string.Format("鼠标升到 {0} DPI，是因为低于 {1} 时准星会跳像素。", r.Dpi, Units.RoundDpi(r.MinDpi)) : string.Format("鼠标降到 {0} DPI，是因为不降的话，灵敏度要设成 {1}，游戏里不好微调。", r.Dpi, Units.SensText(r.PlainSens)))
+                a.Add((r.Raised ? string.Format("鼠标升到 {0} DPI，是因为低于 {1} 时准星会跳像素。", r.Dpi, Units.RoundDpi(r.MinDpi)) : string.Format("鼠标降到 {0} DPI，是因为不降的话，灵敏度要设成 {1}，{2}。", r.Dpi, Units.SensText(r.PlainSens), g.MaxDigits <= 2 ? "而游戏里只能填两位小数" : "游戏里不好微调"))
                     + (r.PointerSlower ? "瞄准手感不变，桌面指针会变慢。" : r.HasDesktop && !r.KeepDesktop ? "" : "同时把 Windows 指针速度设为 " + r.Speed + (Math.Abs(r.PointerChange) < 0.03 ? "，桌面手感不变。" : Math.Abs(r.PointerChange) < 0.12 ? "，桌面手感几乎不变。" : "，桌面指针只会稍" + (r.PointerChange > 0 ? "快" : "慢") + "一点。")));
             if (r.NeedTurn && !fpsMoves)
             {
@@ -526,11 +527,11 @@ namespace DpiFinder
         }
 
         /// <summary>鼠标调不到建议的 DPI 时怎么办。</summary>
-        static string Swap(Recommendation r, Game g)
+        string Swap(Recommendation r, Game g)
         {
             if (!r.HasDesktop || r.DesktopAtEdge || r.Others.Length == 0) return "";
             return string.Format("鼠标没有 {0} 这一档时，用 {1} 也合适{2}。", r.Dpi, string.Join(" 或 ", r.Others),
-                g.Plays && r.Edpi > 0 ? "，游戏灵敏度相应设为 " + string.Join(" 或 ", r.Others.Select(q => Units.SensText(r.Edpi / q))) : "");
+                g.Plays && r.Edpi > 0 ? "，游戏灵敏度相应设为 " + string.Join(" 或 ", r.Others.Select(q => Units.SensText(g.Settable(r.Edpi / q, Store.Sens)))) : "");
         }
 
         internal void ShowDetails() { ShowDetails(rec != null && rec.FromDaily ? "日常监测" : null); }
@@ -550,7 +551,7 @@ namespace DpiFinder
             {
                 double useDpi = rec.Dpi > 0 ? rec.Dpi : Store.Dpi;
                 var same = Game.All.Where(g => g.Plays && g.Name != Game.Find(Store.Game).Name).Select(g => Store.Games.FirstOrDefault(x => x.Name == g.Name) ?? new GameSetting { Name = g.Name }).Where(x => x.RealYaw > 0)
-                    .Select(x => x.Name + "：" + Units.SensText(Units.Edpi(rec.Cm360, x.RealYaw) / useDpi)).ToArray();
+                    .Select(x => x.Name + "：" + Units.SensText(Game.Find(x.Name).Settable(Units.Edpi(rec.Cm360, x.RealYaw) / useDpi, x.Sens))).ToArray();
                 aim.Notes.Add(string.Format("在其他游戏里要同样的手感（{0} DPI，转一圈 {1:0.0} cm），灵敏度设为：", useDpi, rec.Cm360));
                 aim.Notes.Add(string.Join("；", same));
             }
