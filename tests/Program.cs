@@ -120,10 +120,10 @@ static class Program
         var high = Filled(36000, 1); high.Desktop.Clear(); high.Game = "CS2 / CS:GO"; high.Sens = 0.025;
         var fpsOnly = Recommendation.Build(high, 36000, 1920); high.Desktop = Filled(36000, 1).Desktop; var full = Recommendation.Build(high, 36000, 1920);
         var first = ShortTest.FirstLevels(36000);
-        Check(first[0] >= 400 && first.Last() <= 3300 && Math.Abs(double.Parse(Units.SensText(fpsOnly.Sens)) / fpsOnly.Sens - 1) < .005 && Near(fpsOnly.EasySens * fpsOnly.EasyDpi, fpsOnly.Edpi, .01)
+        Check(first[0] >= 400 && first.Last() <= 3300 && fpsOnly.Lowered && fpsOnly.Dpi == 1600 && Near(fpsOnly.Sens * fpsOnly.Dpi, fpsOnly.Edpi, .01) && Near(fpsOnly.PlainSens * 36000, fpsOnly.Edpi, .01)
             && Units.SensText(280 / 36000.0) == "0.00778" && Units.SensText(1.2222) == "1.222" && full.Dpi <= 2400 && Near(full.Sens * full.Dpi, full.Edpi, .01)
             && DailyPlan.BetterDpi(36000, 1200, 2) == 2400 && DailyPlan.BetterDpi(1600, 1200, 3) == 0,
-            $"鼠标 36000 DPI：第一次测 {first[0]} 到 {first.Last()}，只测 FPS 时灵敏度 {Units.SensText(fpsOnly.Sens)}（或 {fpsOnly.EasyDpi} DPI × {Units.SensText(fpsOnly.EasySens)}），测完桌面建议 {full.Dpi} DPI × {Units.SensText(full.Sens)}");
+            $"鼠标 36000 DPI：第一次测 {first[0]} 到 {first.Last()}，只测 FPS 时建议 {fpsOnly.Dpi} DPI × {Units.SensText(fpsOnly.Sens)}（不降 DPI 就要设成 {Units.SensText(fpsOnly.PlainSens)}），测完桌面建议 {full.Dpi} DPI × {Units.SensText(full.Sens)}");
 
         // 在游戏里实测的系数：DPI 填错时也对；改 DPI 或灵敏度后，转一圈的距离跟着变，建议的手感不变
         var df = Filled(1600, 1); df.Game = "三角洲行动"; df.Sens = 3; df.Dpi = 36000; df.TurnMeasured(12000 / 36000.0 * 2.54);
@@ -136,8 +136,30 @@ static class Program
         Recommendation Walk(double dpi, double cm, bool desktop, bool fps) { var s = Filled(1600, 1); s.Dpi = dpi; s.Game = "三角洲行动"; s.Sens = 3; if (cm > 0) s.TurnMeasured(cm); if (!desktop) s.Desktop.Clear(); if (!fps) s.Fps.Clear(); return Recommendation.Build(s, dpi, 1920); }
         var w1 = Walk(36000, 0, true, false); var w2 = Walk(800, 0, true, false); var w3 = Walk(36000, 0, false, true); var w4 = Walk(36000, .8467, true, false); var w5 = Walk(36000, .8467, false, true); var w6 = Walk(36000, .8467, true, true);
         Check(w1.NeedTurn && w1.Edpi == 0 && !w2.NeedTurn && Near(w2.Sens * w2.Dpi, 2400, .01) && w3.NeedTurn && w4.TurnTooFast && Near(w4.Sens, 3, 1e-6) && w4.Cm360 > 10
-            && w5.EasyDpi == 1600 && Near(w5.EasySens * 1600, w5.Edpi, .01) && !w6.NeedTurn && w6.EasyDpi == 0 && Near(w6.Sens * w6.Dpi * .01 * w6.Cm360, Units.Turn, .1),
+            && w5.Lowered && w5.PointerSlower && Near(w5.Sens * w5.Dpi, w5.Edpi, .01) && !w6.NeedTurn && !w6.Lowered && Near(w6.Sens * w6.Dpi * .01 * w6.Cm360, Units.Turn, .1),
             $"没测过转一圈就不乱给灵敏度；测过后：{w6.Dpi} DPI × {Units.SensText(w6.Sens)}，转一圈 {w6.Cm360:0.0} cm");
+        // 随机造各种用户（DPI、指针速度、灵敏度、测过哪些项目都不同），采用方案后重新计算：不能再要求改；换 DPI 时瞄准和桌面的速度都要保持
+        var pr = new Random(77); int plans = 0, movedPlans = 0; string bad = "";
+        var deskSets = new[] { 500.0, 900, 1500, 2600 }.Select(b => Blocks(pr, ShortTest.DesktopLevels(b), v => Loss(v, b, .12, .1), 6, .02, .05)).ToArray();
+        var fpsSets = new[] { 60.0, 35, 20, 11 }.Select(cm => Blocks(pr, Fps.Levels(new Decision { Best = 360 / cm }), v => Loss(v, 360 / cm, .12, .1), 6, .02, .05)).ToArray();
+        for (int k = 0; k < 400; k++)
+        {
+            var s = new Store { Dpi = new double[] { 200, 400, 800, 1000, 1600, 3200, 5000, 12000, 26000, 36000 }[pr.Next(10)], Game = new[] { "CS2 / CS:GO", "Valorant", "守望先锋 2", "三角洲行动" }[pr.Next(4)] };
+            int speed = pr.Next(4) == 0 ? pr.Next(1, 21) : 10, wide = new[] { 1920, 2560, 3840 }[pr.Next(3)], what = pr.Next(3);
+            double y = Game.Find(s.Game).Yaw; if (y == 0) y = s.CustomYaw = .01;
+            s.Sens = Units.Edpi(Math.Exp(Math.Log(5) + Math.Log(20) * pr.NextDouble()), y) / s.Dpi; s.TurnFollows();
+            if (what != 1) s.Desktop = deskSets[pr.Next(4)]; if (what != 0) s.Fps = fpsSets[pr.Next(4)];
+            var one = Recommendation.Build(s, s.Dpi * Units.Multiplier(speed), wide);
+            if (one.DesktopAtEdge || one.FpsAtEdge && !one.FpsAtLimit || one.NeedTurn) continue;
+            plans++; string who = $"{s.Game} {s.Dpi} DPI × {s.Sens:0.####}，指针 {speed}，屏宽 {wide}，测了 {what}";
+            double level = one.HasDesktop ? one.Level : s.Dpi * Units.Multiplier(speed), wasSens = s.Sens;
+            if (one.Dpi > 0) s.Dpi = one.Dpi; if (one.Speed > 0) speed = one.Speed; s.Sens = one.Sens; s.TurnFollows();
+            if (one.Raised || one.Lowered) { movedPlans++; if (Math.Abs(Math.Log(s.Dpi * Units.Multiplier(speed) / level)) > Math.Log(1.23) && !one.PointerSlower || speed > 10 || one.Raised && s.Dpi < one.MinDpi && s.Dpi < 6400) bad += "\n  速度没保持：" + who + $" → {s.Dpi} × {speed}"; }
+            var two = Recommendation.Build(s, s.Dpi * Units.Multiplier(speed), wide);
+            if (two.Dpi > 0 && Math.Abs(two.Dpi - s.Dpi) >= 1 || two.Speed > 0 && two.Speed != speed || !Units.SameSens(two.Sens, s.Sens) || !Near(one.Sens * s.Dpi, one.Edpi, one.Edpi * .001))
+                bad += "\n  采用后又要改：" + who + $" → {s.Dpi} × {Units.SensText(s.Sens)}，指针 {speed} → {two.Dpi} × {Units.SensText(two.Sens)}，指针 {two.Speed}";
+        }
+        Check(bad == "" && plans > 200 && movedPlans > 20, $"随机 {plans} 种用户采用方案后都不用再改，其中 {movedPlans} 种为瞄准换了 DPI{string.Concat(bad.Take(1500))}");
         // 监测前要求调到的 DPI：调好后一定分得出两档以上，而且不会让指针跳像素
         bool armsFit = true;
         foreach (double wide in new[] { 1.2, 1.5, 2.5 }) for (double b = 250; b <= 4500; b *= 1.03)

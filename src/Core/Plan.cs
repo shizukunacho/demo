@@ -259,15 +259,16 @@ namespace DpiFinder
     /// <summary>综合各项结果得出的最终设置。</summary>
     public sealed class Recommendation
     {
-        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, FpsAlsoFine, DesktopSettled, DesktopPreliminary, FpsSettled, FpsAtEdge, FpsAtLimit, FpsFaster, DesktopAtEdge, DesktopFaster;
+        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, FpsAlsoFine, DesktopSettled, DesktopPreliminary, FpsSettled, FpsPreliminary, FpsAtEdge, FpsAtLimit, FpsFaster, DesktopAtEdge, DesktopFaster;
         public Decision Desktop, Fps;       // 两种短测试各自的分析
         public double Dpi, Level, DpiLow, DpiHigh, DpiConfidence, StayConfidence;      // Dpi：鼠标要设的值；Level：桌面上的等效速度
         public double[] Others = new double[0];                        // 鼠标调不到 Dpi 时，同样合适的常见档位
         // 很多鼠标没有驱动软件，只能在这些档位里切换。其中 Everywhere 几乎每只鼠标都有
         internal static readonly double[] Common = { 400, 800, 1200, 1600, 2400, 3200, 6400 }, Everywhere = { 400, 800, 1600, 3200 };
         public double Cm360, CmLow, CmHigh, FpsConfidence, Edpi, Sens, MinDpi;
-        // 灵敏度小到游戏里不好设时，手感相同的另一组数值；EasySpeed 是保持桌面速度要用的 Windows 指针速度，调不到时为 0
-        public double EasyDpi, EasySens; public int EasySpeed;
+        public int Speed;               // 要设的 Windows 指针速度，0 表示保持现在这样
+        // 为了瞄准换了 DPI。Raised：原来的 DPI 太低，准星会跳像素；Lowered：DPI 太高，灵敏度要设成很小的 PlainSens，不好微调
+        public bool Raised, Lowered, PointerSlower; public double PlainSens, PointerChange;      // PointerChange：桌面速度变了多少（对数），Windows 只有 20 档，不一定能配得正好
         public bool NeedTurn;      // 还没有这个游戏的系数，要先在游戏里测转一圈，才能给出灵敏度
         public bool DailyReliable; // 日常监测做完了，而且结论可靠
         public bool TurnTooFast;   // 还没测 FPS，但现在转一圈的距离短得没法瞄准
@@ -288,7 +289,7 @@ namespace DpiFinder
                 r.HasDesktop = true; r.DesktopSettled = r.FromDaily || d.Settled; r.DesktopPreliminary = d.Preliminary; r.DesktopAtEdge = d.Beyond; r.DesktopFaster = d.Faster;
                 r.KeepDesktop = Keep(d, current);
                 r.Level = Advice(d, current, true);
-                r.Dpi = r.KeepDesktop ? s.Dpi : r.Level;       // 不用改时，DPI 和指针速度都保持原样
+                r.Dpi = r.KeepDesktop ? s.Dpi : r.Level; r.Speed = r.KeepDesktop ? 0 : 10;      // 不用改时，DPI 和指针速度都保持原样
                 r.DpiLow = Units.RoundDpi(d.RangeLow); r.DpiHigh = Units.RoundDpi(d.RangeHigh);
                 r.DpiConfidence = d.ProbAt(r.Level); r.StayConfidence = d.ProbAt(current);
                 if (!r.KeepDesktop && !Everywhere.Contains(r.Dpi))
@@ -305,7 +306,7 @@ namespace DpiFinder
             var f = r.Fps = ShortTest.Analyse(s.Fps);
             if (f != null)
             {
-                r.HasFps = true; r.FpsFaster = f.Faster; r.FpsAtLimit = f.AtEdge && DpiFinder.Fps.AtLimit(f); r.FpsAtEdge = f.Beyond || r.FpsAtLimit; r.FpsSettled = f.Settled || r.FpsAtLimit;
+                r.HasFps = true; r.FpsPreliminary = f.Preliminary; r.FpsFaster = f.Faster; r.FpsAtLimit = f.AtEdge && DpiFinder.Fps.AtLimit(f); r.FpsAtEdge = f.Beyond || r.FpsAtLimit; r.FpsSettled = f.Settled || r.FpsAtLimit;
                 r.KeepFps = cm > 0 && Keep(f, 360 / cm);
                 r.Cm360 = r.KeepFps ? cm : 360 / f.Best; r.FpsAlsoFine = cm > 0 && !r.KeepFps && f.ProbAt(360 / cm) >= 0.5;
                 r.FpsConfidence = f.ProbAt(360 / r.Cm360);
@@ -329,13 +330,24 @@ namespace DpiFinder
                 if (f == null && s.Sens > 0 && times <= 4 && times >= 0.25) { r.Edpi = s.Dpi * s.Sens; r.Sens = r.Edpi / gameDpi; }
                 else r.NeedTurn = true;
             }
-            if (r.Sens > 0 && gameDpi > 3200 && (r.Sens < 0.05 || r.Sens < s.Sens / 5))
-            {
-                r.EasyDpi = Common.First(q => q >= 1600 && (q >= r.MinDpi || q == Common[Common.Length - 1])); r.EasySens = r.Edpi / r.EasyDpi;
-                double level = d != null ? r.Level : current; int speed = Units.NearestSpeed(level / r.EasyDpi);
-                r.EasySpeed = Math.Abs(Math.Log(r.EasyDpi * Units.Multiplier(speed) / level)) < Math.Log(1.15) ? speed : 0;
-            }
+            if (r.Sens > 0 && !r.DesktopAtEdge && !(r.FpsAtEdge && !r.FpsAtLimit)) r.FitAiming(gameDpi, d != null ? r.Level : current, s.Sens, screenWidth);
             return r;
+        }
+
+        /// <summary>DPI 不适合瞄准时，换一个合适的，灵敏度和 Windows 指针速度一起配好，瞄准和桌面的手感都不变。</summary>
+        void FitAiming(double dpi, double level, double sens, int screenWidth)
+        {
+            bool low = dpi * 1.25 < MinDpi, high = dpi > 3200 && (Sens < 0.05 || Sens < sens / 5);      // 每个计数超过 1.25 个像素才值得为它改设置
+            if (!low && !high) return;
+            bool wild = Units.TooFast(level, screenWidth);         // 桌面指针本来就快得没法用，不必保持
+            double least = Math.Max(low ? MinDpi : Math.Max(1600, MinDpi), wild ? 0 : level / 1.15);      // 不低于桌面速度，指针才不会跳像素
+            var fit = Common.Where(q => q >= least).ToList();
+            Func<double, double> off = q => Math.Abs(Math.Log(q * Units.Multiplier(Units.NearestSpeed(level / q)) / level));
+            double better = wild ? fit.FirstOrDefault() : fit.Where(q => q <= 2 * fit[0]).Concat(fit).FirstOrDefault(q => off(q) < 0.03 || q == fit.Last());      // 优先选 Windows 指针速度正好能配准的
+            if (!wild && fit.Count > 0 && off(better) >= 0.03) better = fit[0];
+            if (better <= 0 || (low ? better <= dpi : better >= dpi)) return;
+            PlainSens = Sens; Raised = low; Lowered = !low; PointerSlower = wild;
+            Dpi = better; Sens = Edpi / better; Speed = wild ? 10 : Units.NearestSpeed(level / better); PointerChange = Math.Log(better * Units.Multiplier(Speed) / level); Others = new double[0];
         }
 
         /// <summary>要推荐的 DPI。常见档位的把握只差一点（1% 以内）时直接推荐它，更容易设置。</summary>
