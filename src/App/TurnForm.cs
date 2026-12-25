@@ -13,6 +13,7 @@ namespace DpiFinder
         readonly List<long> turns = new List<long>(); readonly UiButton ok, again, admin;
         long net; int clicks; bool left; string note = "";      // note：切回来还没测成时的原因
         public double Cm { get; private set; }
+        public string CmText { get { return Cm.ToString(Cm < 10 ? "0.00" : "0.0"); } }
 #if DEBUG
         internal bool AnyWindow;      // 自动测试时没有真的游戏窗口
 #endif
@@ -90,8 +91,9 @@ namespace DpiFinder
                 Ui.Centre(g, (i + 1).ToString(), Ui.Num(18 * s), done ? Ui.Deep : Color.White, x, y);
                 Ui.Draw(g, "点左键", Ui.Text(13 * s), Ui.OnDeepDim, x, y + 28 * s, 0, 0);
             }
-            Ui.Draw(g, Cm > 0 ? "转一圈 " + Cm.ToString("0.0") + " 厘米" : "切到游戏，连续转两圈", Ui.Text(20 * s, true), Ui.Ink, 32 * s, 160 * s);
-            string[] lines = Cm > 0 ? new[] { "两圈的结果一致。采用后会填到“转一圈”里。", "请确认“游戏内灵敏度”填的是刚才测的那个值。" }
+            Ui.Draw(g, Cm > 0 ? "转一圈 " + CmText + " 厘米" : "切到游戏，连续转两圈", Ui.Text(20 * s, true), Ui.Ink, 32 * s, 160 * s);
+            string[] lines = Cm > 0 ? new[] { "两圈的结果一致。采用后会填到“转一圈”里。", "请确认“游戏内灵敏度”填的是刚才测的那个值。",
+                    Cm < 5 ? "这是按 " + dpi + " DPI 算的。如果刚才手移动得更远，请先用尺子测一下 DPI。" : "" }
                 : new[] { "进训练场，不要开镜，准星对准一个小物体，点左键。", "只朝一个方向转满一圈，对准同一个物体再点左键。再转一圈，再点一次。", "两圈一致时会响一声提示音，然后切回这里。" };
             if (note != "" && Cm == 0) Ui.Draw(g, note, Ui.Text(14 * s), Ui.Warn, 32 * s, 296 * s, (admin.Visible ? 316 : 496) * s);
             for (int i = 0; i < lines.Length; i++) Ui.Draw(g, lines[i], Ui.Text(14 * s), Ui.Dim, 32 * s, (200 + 26 * i) * s);

@@ -337,7 +337,7 @@ namespace DpiFinder
 
             DrawProgress(g);
             if (absoluteSeen && devices.Count == 0) Card(g, "这不是普通鼠标的信号", "远程桌面、虚拟机和数位板无法测试，按两次 Esc 退出");
-            else if (State == Phase.Ready && index == 0) Card(g, mode == TestMode.Fps ? "把准星移到圆点上，点击" : "点击出现的圆点", "又快又准。先练习一组，点击鼠标开始");
+            else if (State == Phase.Ready && index == 0) Card(g, mode == TestMode.Fps ? "把准星移到圆点上，点击" : "点击出现的圆点", "又快又准。先练习一组，点击鼠标开始", "按鼠标 " + dpi + " DPI 测试。如果不对，请按 Esc 回去修改");
             else if (State == Phase.Ready) Card(g, "速度变了", "先晃几下适应，准备好后点击开始");
             else if (State == Phase.Rate) Card(g, "刚才的速度感觉如何？", null);
             else if (State == Phase.Paused) Card(g, "已暂停", "点击继续，当前这组会重新开始；按 Esc 退出");
@@ -357,12 +357,12 @@ namespace DpiFinder
         }
 
         /// <summary>说明卡片。detail 为空时显示三个评分按键。</summary>
-        void Card(Graphics g, string title, string detail)
+        void Card(Graphics g, string title, string detail, string note = null)
         {
-            float u = Unit, w = 520 * u, h = (detail == null ? 190 : 132) * u, x = (ClientSize.Width - w) / 2, y = ClientSize.Height * 0.30f - h / 2, cx = x + w / 2;
+            float u = Unit, w = 520 * u, h = (detail == null ? 190 : note != null ? 160 : 132) * u, x = (ClientSize.Width - w) / 2, y = ClientSize.Height * 0.30f - h / 2, cx = x + w / 2;
             Ui.Fill(g, new RectangleF(x, y, w, h), 14 * u, Ui.Deep);
             Ui.Draw(g, title, Ui.Text(24 * u, true), Color.White, cx, y + 28 * u, 0, 0);
-            if (detail != null) { Ui.Draw(g, detail, Ui.Text(15 * u), Ui.OnDeepDim, cx, y + 76 * u, 0, 0); return; }
+            if (detail != null) { Ui.Draw(g, detail, Ui.Text(15 * u), note != null ? Color.White : Ui.OnDeepDim, cx, y + 76 * u, 0, 0); if (note != null) Ui.Draw(g, note, Ui.Text(14 * u), Ui.OnDeepDim, cx, y + 112 * u, 0, 0); return; }
             string[] names = { "太慢", "刚好", "太快" };
             for (int i = 0; i < 3; i++)
             {

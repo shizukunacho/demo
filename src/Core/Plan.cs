@@ -15,11 +15,12 @@ namespace DpiFinder
             new Game("不玩 FPS 游戏", 0),
             new Game("CS2 / CS:GO", 0.022), new Game("Valorant", 0.07),
             new Game("Apex Legends", 0.022), new Game("守望先锋 2", 0.0066),
+            new Game("三角洲行动", 0),      // 网上的换算系数互相矛盾（0.0056 到 0.03），所以让用户在游戏里实测
             new Game("其他游戏", 0),
         };
         public static Game Find(string name) { return All.FirstOrDefault(g => g.Name == name) ?? (name.StartsWith("其他") ? All[All.Length - 1] : All[0]); }   // 旧版本里叫“其他（填写 cm/360）”
         public bool Plays { get { return this != All[0]; } }
-        public bool Custom { get { return this == All[All.Length - 1]; } }
+        public bool Custom { get { return Plays && Yaw == 0; } }      // 没有可靠的系数，要实测转一圈的距离
     }
 
     /// <summary>速度单位换算。cm360 = 360° × 2.54 / (DPI × 灵敏度 × yaw)。</summary>
@@ -43,14 +44,25 @@ namespace DpiFinder
         {
             return Enumerable.Range(1, 20).OrderBy(i => Math.Abs(Math.Log(Mult[i] / multiplier))).First();
         }
+        /// <summary>游戏灵敏度。DPI 很高时灵敏度很小，固定三位小数会差出好几个百分点，所以保留三位有效数字。</summary>
+        public static string SensText(double v) { return v >= 0.1 || v <= 0 ? v.ToString("0.###") : v.ToString("0." + new string('#', 2 + (int)Math.Ceiling(-Math.Log10(v)))); }
+        public static bool SameSens(double a, double b) { return a > 0 && b > 0 && Math.Abs(Math.Log(a / b)) < 0.005; }
+
+        public const double MinInput = 100, MaxInput = 100000;      // 可以填的鼠标 DPI
+
+        /// <summary>按这个速度，指针横穿屏幕时鼠标移动多少毫米。</summary>
+        public static double Crossing(double level, int screenWidth) { return screenWidth / level * 25.4; }
+        /// <summary>移动不到 8 毫米就横穿屏幕，几乎没法用。多半是把鼠标支持的最高 DPI 当成了正在用的 DPI。</summary>
+        public static bool TooFast(double level, int screenWidth) { return Crossing(level, screenWidth) < 8; }
+
         public static double RoundDpi(double v) { return Math.Max(50, Math.Round(v / 50) * 50); }
     }
 
     /// <summary>在游戏里实测转一圈：相邻两次点击之间的水平计数。</summary>
     public static class Turns
     {
-        /// <summary>转一圈至少要 3 厘米，更短的是平时的小动作。</summary>
-        public static double LeastCounts(double dpi) { return 3 / 2.54 * dpi; }
+        /// <summary>转一圈至少要 3 厘米，更短的是平时的小动作。DPI 很高（或填得偏高）时，按 2400 DPI 算，否则真的转了一圈也会被忽略。</summary>
+        public static double LeastCounts(double dpi) { return 3 / 2.54 * Math.Min(dpi, 2400); }
 
         /// <summary>最近两圈方向相同、计数相差不到 3% 时返回平均值，否则返回 0。</summary>
         public static double Counts(IList<long> turns, double least)
@@ -74,6 +86,9 @@ namespace DpiFinder
             return Ladder.Skip(Math.Max(0, Math.Min(Ladder.Length - 6, k - 2))).Take(6).ToArray();
         }
 
+        /// <summary>换算后的速度离哪个刻度很近，就算作那一档，才能和以后的成绩合并。</summary>
+        public static double Snap(double level) { double l = Ladder.OrderBy(v => Math.Abs(Math.Log(v / level))).First(); return Math.Abs(Math.Log(l / level)) < 0.03 ? l : Math.Round(level, 4); }
+
         /// <summary>已经测到刻度的尽头，再测也不会移动范围。</summary>
         public static bool AtLimit(Decision d) { return d.Faster ? d.Levels[d.Levels.Length - 1] >= Ladder[Ladder.Length - 1] : d.Levels[0] <= Ladder[0]; }
     }
@@ -82,6 +97,9 @@ namespace DpiFinder
     public static class ShortTest
     {
         public const int Rounds = 3;
+        static double Step(int i) { return Math.Round(100 * Math.Pow(2, i / 2.0)); }
+        /// <summary>换算后的速度离哪个刻度很近，就算作那一档，才能和以后的成绩合并。</summary>
+        public static double Snap(double level) { double l = Step((int)Math.Round(2 * Math.Log(level / 100, 2))); return Math.Abs(Math.Log(l / level)) < 0.01 ? l : Math.Round(level, 1); }
         // 测满 4 次（12 轮）仍不可靠的人，手里的建议平均只比最佳慢 1% 到 2%，再测几乎没有改善，见 tests
         public const int EnoughRounds = 12;
         public const int MinRounds = 6;     // 只测一次（3 轮）时误报“可靠”的风险偏高，见 tests
@@ -92,12 +110,15 @@ namespace DpiFinder
         /// <summary>模拟最快档时光标每次跳动超过 3 像素，就建议先把鼠标调到这个 DPI；不需要时返回 0。</summary>
         public static double BetterDpi(double dpi, double[] levels) { double top = levels.Max(); return top / dpi <= 3 ? 0 : Math.Ceiling(top / 3 / 400) * 400; }
 
+        /// <summary>第一次测试以现在的速度为中心。现在的速度快得离谱时没有参考价值，改从常见范围（566 到 3200）开始。</summary>
+        public static double[] FirstLevels(double current) { return DesktopLevels(current > 6400 ? 1131 : current); }
+
         /// <summary>档位取自固定的等比刻度（每档 √2 倍），所以换了中心值的多次测试也能合并。</summary>
         public static double[] DesktopLevels(double centre)
         {
             int k = (int)Math.Round(Math.Log(centre / 100) / Math.Log(Math.Sqrt(2)));
             k = Math.Max(k, 3);
-            return Enumerable.Range(k - 2, 6).Select(i => Math.Round(100 * Math.Pow(2, i / 2.0))).ToArray();
+            return Enumerable.Range(k - 2, 6).Select(Step).ToArray();
         }
 
         /// <summary>
@@ -160,6 +181,12 @@ namespace DpiFinder
             double r = Math.Max(1.2, Math.Min(1.5, Math.Sqrt(high / low)));
             return new[] { best / r, best, best * r }.Select(e => Units.NearestSpeed(e / dpi)).Distinct().OrderBy(v => v).ToList();
         }
+
+        /// <summary>
+        /// 鼠标 DPI 合不合适做监测。Windows 最慢的几档之间相差一倍，DPI 太高时只能用到这几档，比较不出细微差别；
+        /// DPI 太低时，调到最快也不够快。不合适时返回应该调到的 DPI，合适时返回 0。
+        /// </summary>
+        public static double BetterDpi(double dpi, double best, int arms) { return arms < 2 || dpi > 4 * best ? Units.RoundDpi(best * 1.5) : 0; }
 
         public static Decision Analyse(IList<DayRecord> days)
         {
@@ -232,6 +259,8 @@ namespace DpiFinder
         // 很多鼠标没有驱动软件，只能在这些档位里切换。其中 Everywhere 几乎每只鼠标都有
         static readonly double[] Common = { 400, 800, 1200, 1600, 2400, 3200, 6400 }, Everywhere = { 400, 800, 1600, 3200 };
         public double Cm360, CmLow, CmHigh, FpsConfidence, Edpi, Sens, MinDpi;
+        // 灵敏度小到游戏里不好设时，手感相同的另一组数值；EasySpeed 是保持桌面速度要用的 Windows 指针速度，调不到时为 0
+        public double EasyDpi, EasySens; public int EasySpeed;
 
         /// <param name="current">当前等效 DPI（DPI × Windows 倍率）</param>
         public static Recommendation Build(Store s, double current, int screenWidth)
@@ -275,6 +304,12 @@ namespace DpiFinder
             }
             else r.Cm360 = cm;   // 没测过 FPS 时，换 DPI 后保持原来的手感
             if (r.Cm360 > 0 && yaw > 0) { r.Edpi = Units.Edpi(r.Cm360, yaw); r.Sens = r.Edpi / gameDpi; }
+            if (r.Sens > 0 && r.Sens < 0.05)
+            {
+                r.EasyDpi = Common.First(q => q >= 1600 && (q >= r.MinDpi || q == Common[Common.Length - 1])); r.EasySens = r.Edpi / r.EasyDpi;
+                double level = d != null ? r.Level : current; int speed = Units.NearestSpeed(level / r.EasyDpi);
+                r.EasySpeed = Math.Abs(Math.Log(r.EasyDpi * Units.Multiplier(speed) / level)) < Math.Log(1.15) ? speed : 0;
+            }
             return r;
         }
 

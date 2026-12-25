@@ -78,6 +78,11 @@ Seed '{"Dpi":800,"Game":"其他游戏","Sens":1.5}'
 $p = Start-Process $debug '--bot turn' -PassThru; Start-Sleep 14; Shot 'turn'; End $p
 $c = if (Test-Path turn.txt) { Get-Content turn.txt } else { 'none' }
 Check ($c -eq '38.10') "one full turn measured as $c cm (expected 38.10)"
+Remove-Item turn.txt -ErrorAction SilentlyContinue
+Seed '{"Dpi":36000,"DpiKnown":true,"Game":"三角洲行动","Sens":3}'
+$p = Start-Process $debug '--bot turn' -PassThru; Start-Sleep 14; Shot 'turn-high'; End $p
+$c = if (Test-Path turn.txt) { Get-Content turn.txt } else { 'none' }
+Check ($c -eq '0.85') "with a 36000 DPI mouse one full turn is $c cm (expected 0.85)"
 
 # 1c. 在另一个程序的全屏窗口里转圈，输入由外部发送。先同样权限，再让本程序用普通权限、“游戏”用管理员权限
 Set-Content game.ps1 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object System.Windows.Forms.Form -Property @{ FormBorderStyle = "None"; WindowState = "Maximized"; TopMost = $true; Text = "game" }; [void]$f.ShowDialog()'
@@ -193,7 +198,7 @@ End $p
 # 4. 弹窗与评分卡片的样子
 $rows = foreach ($r in 1..3) { foreach ($q in @(400, .42), @(566, .3), @(800, .18), @(1131, .08), @(1600, 0), @(2263, .03)) {
   @{ Round = "r$r"; Date = '2026-01-01'; Level = $q[0]; LogTime = 6.7 + $q[1] + .01 * $r; Time = 900; SmallTime = 1100; Feel = 2 } } }
-Seed (@{ Dpi = 800; Desktop = $rows } | ConvertTo-Json -Depth 5)
+Seed (@{ Dpi = 800; DpiKnown = $true; Desktop = $rows } | ConvertTo-Json -Depth 5)
 $p = Start-Process $debug '--bot script "570,358 wait wait wait"' -PassThru; Start-Sleep 6; Shot 'dialog'; End $p
 
 # 4b. 复制结果图
@@ -218,6 +223,18 @@ function Orange($name) { $i = [System.Drawing.Bitmap]::FromFile("$PWD/shots/$nam
 $p = Start-Process $debug -PassThru; Start-Sleep 5; Shot 'warn-on'; [Spi]::AccelLikeSettings(0, 0, 0); Start-Sleep 2; Shot 'warn-off'; End $p
 $on = Orange 'warn-on'; $off = Orange 'warn-off'
 Check ($on -gt 50 -and $off -eq 0) "acceleration warning disappears at once: $on orange pixels before, $off after"
+
+# 4b4. 第一次测试前先确认 DPI；发现之前填错时，旧成绩按正确的 DPI 重新换算
+Seed '{"Dpi":800}'
+$p = Start-Process $debug '--bot script "120,170 wait wait wait key:{ENTER} wait wait wait"' -PassThru; Start-Sleep 5; Shot 'confirm'; $asked = [bool](Read-Data).DpiKnown; Start-Sleep 6; Shot 'start'; End $p
+Check (!$asked -and (Read-Data).DpiKnown) "the mouse DPI is confirmed before the first test: known $asked, then $((Read-Data).DpiKnown)"
+Seed '{"Dpi":800}'
+$p = Start-Process $debug '--bot script "760,374 key:36000 wait wait 120,170 wait wait wait"' -PassThru; Start-Sleep 12; Shot 'high'; End $p
+Check ((Read-Data).Dpi -eq 36000) "a very high mouse DPI is kept as typed: $((Read-Data).Dpi)"
+Seed (@{ Dpi = 800; DpiKnown = $true; Desktop = $rows } | ConvertTo-Json -Depth 5)
+$p = Start-Process $debug '--bot script "760,374 key:1600 wait wait wait key:{TAB} key:{ENTER} wait"' -PassThru; Start-Sleep 7; Shot 'changed'; Start-Sleep 6; Shot 'rescaled'; End $p
+$d = Read-Data; $l = @($d.Desktop | ForEach-Object { $_.Level } | Sort-Object -Unique)
+Check ($d.Dpi -eq 1600 -and $d.TestedDpi -eq 1600 -and "$l" -eq '800 1131 1600 2263 3200 4525') "a wrong DPI is corrected: DPI $($d.Dpi), levels now $l"
 
 # 4c. 屏幕很小时窗口也要完整显示
 Seed (@{ Dpi = 800; Desktop = $rows } | ConvertTo-Json -Depth 5)

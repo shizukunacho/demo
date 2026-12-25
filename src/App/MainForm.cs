@@ -60,12 +60,22 @@ namespace DpiFinder
             Controls.AddRange(new Control[] { hero, desktopButton, fpsButton, monitorButton, dpi, measure, game, sens, cm, turn, autostart, clear });
 
             dpi.Box.Text = Store.Dpi.ToString("0");
-            sens.Box.Text = Store.Sens > 0 ? Store.Sens.ToString("0.####") : ""; cm.Box.Text = Store.CustomCm > 0 ? Store.CustomCm.ToString("0.##") : "";
+            sens.Box.Text = Store.Sens > 0 ? Store.Sens.ToString("0.######") : ""; cm.Box.Text = Store.CustomCm > 0 ? Store.CustomCm.ToString(Store.CustomCm < 10 ? "0.##" : "0.#") : "";
             autostart.On = AutoStart;
             if (autostart.On && !File.Exists(StartPath)) AutoStart = true;      // 程序换了文件夹，更新启动路径
             loading = false;
-            foreach (var b in new[] { dpi, sens, cm }) b.Box.TextChanged += delegate { SaveInputs(); };
+            sens.Box.TextChanged += delegate { SaveInputs(); };
+            sens.Box.Leave += delegate { if (Game.Find(Store.Game).Custom) { Store.TurnFollows(); Store.Save(); } };
+            cm.Box.TextChanged += delegate { if (!loading) { Store.TurnMeasured(Num(cm.Box.Text)); SaveInputs(); } };
+            // DPI 等停止输入再生效，否则输入 36000 的途中会先当成 3600
+            dpi.Box.TextChanged += delegate { if (!loading) { settle.Stop(); settle.Start(); } };
+            dpi.Box.Leave += delegate { TakeDpi(true); };
+            dpi.Box.KeyDown += (o, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; ActiveControl = null; } };
+            MouseDown += delegate { ActiveControl = null; };
             game.Changed += SaveInputs;
+            if (Store.TestedDpi <= 0) Store.TestedDpi = Store.Dpi;
+            if (Game.Find(Store.Game).Custom) { if (Store.CustomGame == null) Store.CustomGame = Game.Find(Store.Game).Name; Store.TurnFollows(); }      // 旧版本的数据没有系数
+            settle.Tick += delegate { settle.Stop(); TakeDpi(false); if (Visible && CanFocus && arena == null && Num(dpi.Box.Text) == Store.Dpi) SettleDpi(); };      // 有别的对话框时，等下次测试前再问
             autostart.Toggled += v => AutoStart = v;
 
             tray = new NotifyIcon { Icon = Icon, Text = "DPI Finder", Visible = true };
@@ -174,10 +184,10 @@ namespace DpiFinder
         {
             var g = Game.Find(Store.Game); var r = rec; bool fps = g.Plays && r.HasFps;
             newDpi = r.HasDesktop ? r.Dpi : Store.Dpi; speed = r.HasDesktop && !r.KeepDesktop ? 10 : Native.PointerSpeed;
-            newSens = g.Plays && r.Edpi > 0 && Math.Abs(r.Sens - Store.Sens) >= 0.0005;
+            newSens = g.Plays && r.Edpi > 0 && !Units.SameSens(r.Sens, Store.Sens);
             manual = new List<string>(); auto = new List<string>();
             if (Math.Abs(newDpi - Store.Dpi) >= 1) manual.Add("在鼠标上把 DPI 从 " + Store.Dpi + " 调到 " + newDpi);
-            if (newSens) manual.Add("在游戏里把灵敏度从 " + Store.Sens.ToString("0.###") + " 改为 " + r.Sens.ToString("0.###"));
+            if (newSens) manual.Add("在游戏里把灵敏度从 " + Units.SensText(Store.Sens) + " 改为 " + Units.SensText(r.Sens));
             if (Native.PointerSpeed != speed) auto.Add("把 Windows 指针速度从 " + Native.PointerSpeed + " 设为 " + speed);
             if (Native.AccelOn) auto.Add("关闭“提高指针精确度”，让光标移动的距离只由鼠标决定");
             return (r.HasDesktop || fps) && !(r.HasDesktop && r.DesktopAtEdge) && !(fps && r.FpsAtEdge && !r.FpsAtLimit) && manual.Count + auto.Count > 0;
@@ -196,10 +206,10 @@ namespace DpiFinder
             if (!UiDialog.Ask(this, "采用这个方案", body, yes, "取消")) return;
             if (auto.Count > 0 && !Native.SavePointer(speed))
                 UiDialog.Tell(this, "Windows 设置没有改成功", "请到 Windows 的鼠标设置里，把指针速度设为 " + speed + "，并关闭“提高指针精确度”。");
-            var c = System.Globalization.CultureInfo.InvariantCulture;
-            if (g.Custom && r.Cm360 > 0) cm.Box.Text = r.Cm360.ToString("0.##", c);
-            if (newSens) sens.Box.Text = r.Sens.ToString("0.###", c);
-            dpi.Box.Text = newDpi.ToString("0", c);
+            Store.Dpi = newDpi; ShowDpi();
+            if (newSens) sens.Box.Text = Units.SensText(r.Sens);
+            if (g.Custom) { if (Store.CustomYaw <= 0 && r.Cm360 > 0) Store.TurnMeasured(r.Cm360); ShowTurn(); }
+            Store.DpiKnown = true; Store.TestedDpi = newDpi; Store.Save();      // 用户刚确认在鼠标上调好了，不用再问
             RefreshView();
         }
 
@@ -232,32 +242,94 @@ namespace DpiFinder
         // ---- 设置 ----
         static double Num(string s) { double v; return double.TryParse(s.Normalize(System.Text.NormalizationForm.FormKC).Trim().Replace(',', '.').Replace('。', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) && v > 0 ? v : 0; }
 
+        /// <summary>采用输入框里的 DPI。done 表示已经离开输入框：数字不能用时恢复原值并说明。</summary>
+        void TakeDpi(bool done)
+        {
+            double v = Num(dpi.Box.Text); bool usable = v >= Units.MinInput && v <= Units.MaxInput;
+            if (v == Store.Dpi || !usable && !done) return;
+            // 监测中的档位是按旧 DPI 算的，DPI 变了就不能混在一起
+            string no = !usable ? v > 0 ? "DPI 应该在 " + Units.MinInput + " 到 " + Units.MaxInput + " 之间" : "" : Store.Monitor.Running ? "监测中不能修改 DPI" : null;
+            if (no != null)
+            {
+                ShowDpi();
+                if (no != "" && IsHandleCreated) BeginInvoke((Action)(() => UiDialog.Tell(this, no, usable ? "各档速度是按现在的 DPI 算的。要换 DPI，请先停止日常监测。" : "已恢复成原来的 " + Store.Dpi + "。")));
+                return;
+            }
+            Store.Dpi = v; Store.DpiKnown = true; if (Game.Find(Store.Game).Custom) ShowTurn();
+            Store.Save(); RefreshView();
+        }
+        void ShowDpi() { settle.Stop(); loading = true; dpi.Box.Text = Store.Dpi.ToString("0"); loading = false; }
+        void ShowTurn()
+        {
+            if (Store.CustomYaw > 0 || !sens.Box.Focused) Store.TurnFollows();      // 灵敏度还没输完时（1.5 的途中是 1），不能拿它算系数
+            if (cm.Box.Focused) return;      // 正在输入，不要改动
+            loading = true; cm.Box.Text = Store.CustomCm > 0 ? Store.CustomCm.ToString(Store.CustomCm < 10 ? "0.##" : "0.#") : ""; loading = false;
+        }
+        static int ScreenWidth { get { return Screen.PrimaryScreen.Bounds.Width; } }
+
         void SaveInputs()
         {
             if (loading) return;
-            double newDpi = Num(dpi.Box.Text);
-            if (newDpi < 100 || newDpi > 32000) newDpi = Store.Dpi;      // 还没输完，先沿用旧值
-            if (newDpi != Store.Dpi && Store.Monitor.Running)
+            var g = (Game)game.Selected; Store.Game = g.Name; Store.Sens = Num(sens.Box.Text);
+            if (g.Custom)
             {
-                // 监测中的档位是按旧 DPI 算的，DPI 变了就不能混在一起
-                loading = true; dpi.Box.Text = Store.Dpi.ToString("0"); loading = false;
-                UiDialog.Tell(this, "监测中不能修改 DPI", "各档速度是按现在的 DPI 算的。要换 DPI，请先停止日常监测。");
-                return;
+                if (Store.CustomGame != g.Name) { Store.CustomGame = g.Name; Store.CustomCm = Store.CustomYaw = 0; }      // 每个游戏的系数不同，换了就要重新测
+                ShowTurn();
             }
-            Store.Dpi = newDpi; Store.Game = ((Game)game.Selected).Name; Store.Sens = Num(sens.Box.Text); Store.CustomCm = Num(cm.Box.Text);
             Store.Save(); Arrange(); RefreshView();
         }
 
         void MeasureDpi()
         {
-            using (var f = new RulerForm(Mouse)) if (f.ShowDialog(this) == DialogResult.OK) dpi.Box.Text = f.Dpi.ToString("0");
+            if (Measured()) SettleDpi();
+        }
+
+        bool Measured()
+        {
+            using (var f = new RulerForm(Mouse))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return false;
+                if (Store.Monitor.Running && f.Dpi != Store.Dpi) { UiDialog.Tell(this, "测得 " + f.Dpi + " DPI", "和现在填的 " + Store.Dpi + " 不一样。监测中不能修改，请先停止日常监测，再改右侧的数字。"); return false; }
+                Store.Dpi = f.Dpi; ShowDpi(); if (Game.Find(Store.Game).Custom) ShowTurn();
+            }
+            Store.DpiKnown = true; Store.Save(); RefreshView();
+            return true;
+        }
+
+        readonly Timer settle = new Timer { Interval = 1500 };
+        /// <summary>改了 DPI 时，问清楚已有成绩还算不算数。返回 false 表示用户没有回答。</summary>
+        bool SettleDpi()
+        {
+            double was = Store.TestedDpi, now = Store.Dpi;
+            if (was > 0 && was != now && Store.Desktop.Count + Store.Fps.Count + Store.Days.Count > 0)
+            {
+                int k = UiDialog.Pick(this, "DPI 从 " + was + " 改成了 " + now, "是刚在鼠标上调的，还是之前填错了？\n\n刚调的：已有成绩照常使用。\n之前填错了：已有成绩会按 " + now + " 重新换算。", "刚调的", "之前填错了");
+                if (k == 0) return false;
+                if (k == 2) { Store.Rescale(now / was); paths.Clear(); }
+            }
+            Store.TestedDpi = now; Store.Save(); RefreshView();
+            return true;
+        }
+
+        /// <summary>测试的一切都以鼠标 DPI 为准，填错了，算出的 DPI 会错同样的倍数。所以开始前先确认。</summary>
+        bool DpiReady()
+        {
+            settle.Stop();
+            if (!Store.DpiKnown)
+            {
+                int k = UiDialog.Pick(this, "先确认鼠标的 DPI", "现在填的是 " + Store.Dpi + "。填错了，算出的结果也会错同样的倍数。\n\n可以在鼠标驱动里查到。不确定就量一下，半分钟就好，没有尺子也可以用银行卡。", "就是 " + Store.Dpi, "量一下");
+                if (k == 0) return false;
+                if (k == 2) { if (!Measured()) return false; }
+                else { Store.DpiKnown = true; Store.Save(); }
+            }
+            return SettleDpi();
         }
 
         internal void MeasureTurn()
         {
             if (!Game.Find(Store.Game).Custom) return;
             DialogResult r;
-            using (var f = new TurnForm(Mouse, Store.Dpi)) { r = f.ShowDialog(this); if (r == DialogResult.OK) cm.Box.Text = f.Cm.ToString("0.0"); }
+            using (var f = new TurnForm(Mouse, Store.Dpi)) { r = f.ShowDialog(this); if (r == DialogResult.OK) cm.Box.Text = f.CmText; }
             if (r == DialogResult.Retry) Program.Elevate();
         }
 
@@ -280,11 +352,12 @@ namespace DpiFinder
         double[] LevelsFor(TestMode mode)
         {
             var last = ShortTest.Analyse(mode == TestMode.Desktop ? Store.Desktop : Store.Fps);
-            return mode == TestMode.Fps ? Fps.Levels(last) : ShortTest.DesktopLevels(last != null ? last.Best : CurrentLevel);
+            return mode == TestMode.Fps ? Fps.Levels(last) : last != null ? ShortTest.DesktopLevels(last.Best) : ShortTest.FirstLevels(CurrentLevel);
         }
 
         void BeginTest(TestMode mode)
         {
+            if (!DpiReady()) return;
             double better = mode == TestMode.Desktop ? ShortTest.BetterDpi(Store.Dpi, LevelsFor(mode)) : 0;
             if (better > 0 && UiDialog.Ask(this, "先把鼠标调到 " + better + " DPI", "这次要测更快的速度。按现在的 " + Store.Dpi + " DPI，光标会一跳一跳，快的几档会吃亏。\n\n请先在鼠标上调高 DPI，再更新右侧的“鼠标 DPI”。已有的成绩不受影响。", "我去调", "直接测")) return;
             RunTest(mode);
@@ -312,6 +385,7 @@ namespace DpiFinder
         void ToggleMonitor()
         {
             if (Monitor.Running) { Monitor.Stop(); return; }
+            if (!DpiReady()) return;
             // 有没做完的数据就接着做
             if (Store.Monitor.Arms.Count > 0 && Store.Days.Count > 0 && !Store.Monitor.Announced
                 && Store.Days.All(d => Math.Abs(d.Level - Store.Dpi * Units.Multiplier(d.Speed)) < 1)
@@ -321,9 +395,10 @@ namespace DpiFinder
             var s = ShortTest.Analyse(Store.Desktop);
             if (s == null) { UiDialog.Tell(this, "先做一次桌面点击测试", "日常监测会在桌面测试给出的范围内比较，所以要先测一次。"); return; }
             var arms = DailyPlan.Arms(Store.Dpi, s.Best, s.RangeLow, s.RangeHigh);
-            if (arms.Count < 2)
+            double fit = DailyPlan.BetterDpi(Store.Dpi, s.Best, arms.Count);
+            if (fit > 0)
             {
-                UiDialog.Tell(this, "请先调高鼠标 DPI", "按现在的 DPI，Windows 调不出足够多的速度档位。请把鼠标调到 " + Units.RoundDpi(s.Best * 1.5) + " DPI 左右，并更新右侧的数字。");
+                UiDialog.Tell(this, "请先把鼠标调到 " + fit + " DPI", "按现在的 " + Store.Dpi + " DPI，Windows 调不出合适的几档速度来比较。在鼠标上调好后，更新右侧的数字，再开始监测。");
                 return;
             }
             string msg = "每天随机用一到三档指针速度，都在你的合适区间附近。当天再换档时，会等你离开电脑 20 分钟以上，不打断操作。\n\n"
@@ -352,6 +427,7 @@ namespace DpiFinder
                 : g.Custom && (Store.Sens <= 0 || Store.CustomCm <= 0) ? "填好这两项，才能算出游戏灵敏度"
                 : g.Custom ? string.Format("eDPI {0:0.#}", edpi)
                 : g.Yaw > 0 && Store.Sens > 0 ? string.Format("eDPI {0:0.#}，转一圈 {1:0.0} cm", edpi, Units.Cm360(edpi, g.Yaw))
+                : Units.TooFast(CurrentLevel, ScreenWidth) ? string.Format("按这个速度，鼠标移动 {0:0.0} 毫米就横穿屏幕", Units.Crossing(CurrentLevel, ScreenWidth))
                 : string.Format("Windows 指针速度 {0} / 20，相当于 {1:0} DPI", Store.Original != null ? Store.Original.Speed : Native.PointerSpeed, CurrentLevel);
 
             int days = DailyPlan.Dates(Store.Days);
@@ -401,7 +477,7 @@ namespace DpiFinder
             {
                 if (r.Edpi > 0)
                 {
-                    figures.Add(new Figure { Label = "游戏灵敏度", Value = r.Sens.ToString("0.###"), Big = true });
+                    figures.Add(new Figure { Label = "游戏灵敏度", Value = Units.SensText(r.Sens), Big = true });
                     figures.Add(new Figure { Label = "eDPI", Value = r.Edpi.ToString("0.#") });
                 }
                 figures.Add(new Figure { Label = "转一圈", Value = r.Cm360.ToString("0.0") + " cm", Big = r.Edpi <= 0 });
@@ -410,9 +486,12 @@ namespace DpiFinder
                     : useDpi < r.MinDpi ? string.Format("DPI 低于 {0} 时准星会跳像素。可以把 DPI 翻倍，游戏灵敏度减半{1}，手感不变。", Units.RoundDpi(r.MinDpi), !r.HasDesktop || Math.Abs(r.Level - r.Dpi) < 1 ? "，Windows 指针速度设为 6" : "")
                     : r.FpsAtEdge ? r.FpsAtLimit ? "瞄准时，程序能测的最" + (r.FpsFaster ? "快" : "慢") + "一档成绩最好。请以此为起点按手感微调。" : Beyond("瞄准", r.FpsFaster)
                     : string.Format("瞄准时转一圈 {0:0} 到 {1:0} cm 都合适{2}。", r.CmLow, r.CmHigh, r.FpsAlsoFine ? Math.Abs(useDpi - Store.Dpi) < 1 || Store.Sens <= 0 ? "，现在的手感也在其中，不想改可以不改"
-                        : "。想保持现在的手感，灵敏度设为 " + (Store.Dpi * Store.Sens / useDpi).ToString("0.###") + " 也可以" : !r.KeepFps ? "" : Math.Abs(r.Sens - Store.Sens) < 0.0005 || r.Edpi <= 0 ? "，现在的手感不用改"
-                        : "。现在的手感不用改，但换 DPI 后要把灵敏度改为 " + r.Sens.ToString("0.###")));
+                        : "。想保持现在的手感，灵敏度设为 " + Units.SensText(Store.Dpi * Store.Sens / useDpi) + " 也可以" : !r.KeepFps ? "" : Units.SameSens(r.Sens, Store.Sens) || r.Edpi <= 0 ? "，现在的手感不用改"
+                        : "。现在的手感不用改，但换 DPI 后要把灵敏度改为 " + Units.SensText(r.Sens)));
             }
+            if (g.Plays && r.EasyDpi > 0 && !(r.HasFps && r.FpsAtEdge && !r.FpsAtLimit))
+                a.Add(string.Format("灵敏度 {0} 很小，游戏里不好微调。可以换成鼠标 {1} DPI、灵敏度 {2}{3}。", Units.SensText(r.Sens), r.EasyDpi, Units.SensText(r.EasySens),
+                    r.EasySpeed > 0 ? "、Windows 指针速度 " + r.EasySpeed + "，手感不变" : "，瞄准手感不变，桌面指针会变慢"));
             string swap = Swap(r, g);
             if (swap != "" && string.Join("\n", a).Count(c => c == '\n') < 2) a.Add(swap);      // 最多三行，再多会碰到下面的标尺；“采用方案”里总会说明
             kicker = figures.Count == 0 ? "DPI Finder" : sure ? "你的方案" : r.DesktopAtEdge || fpsMoves ? "还没测到最佳速度，再测一次" : "初步方案，再测一次会更准";
@@ -424,7 +503,7 @@ namespace DpiFinder
         {
             if (!r.HasDesktop || r.DesktopAtEdge || r.Others.Length == 0) return "";
             return string.Format("鼠标没有 {0} 这一档时，用 {1} 也合适{2}。", r.Dpi, string.Join(" 或 ", r.Others),
-                g.Plays && r.Edpi > 0 ? "，游戏灵敏度相应设为 " + string.Join(" 或 ", r.Others.Select(q => (r.Edpi / q).ToString("0.###"))) : "");
+                g.Plays && r.Edpi > 0 ? "，游戏灵敏度相应设为 " + string.Join(" 或 ", r.Others.Select(q => Units.SensText(r.Edpi / q))) : "");
         }
 
         internal void ShowDetails() { ShowDetails(rec != null && rec.FromDaily ? "日常监测" : null); }

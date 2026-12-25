@@ -109,6 +109,29 @@ static class Program
         var swap = Recommendation.Build(s4, 400, 1920);
         Check(!swap.KeepDesktop && swap.Dpi == 1200 && swap.Others.SequenceEqual(new double[] { 800, 1600 }), $"最佳约 1230 时推荐 {swap.Dpi}，没有这一档时可用 {string.Join("、", swap.Others)}");
 
+        // 之前把 DPI 填错了：成绩重新换算后，要和一开始就填对时完全一样，档位也要对得上
+        Store Filled(double dpi, double scale) { var r = new Random(9); var s = new Store { Dpi = dpi }; s.Desktop = Blocks(r, new double[] { 400, 566, 800, 1131, 1600, 2263 }, v => Loss(v * scale, 1600, .12, .08), 6, .02, .05); s.Fps = Blocks(r, Fps.Levels(null), v => Loss(v * scale, 12, .12, .08), 6, .02, .05); return s; }
+        var wrongDpi = Filled(1600, 2); double wasBest = ShortTest.Analyse(wrongDpi.Desktop).Best; wrongDpi.Rescale(2);
+        double nowBest = ShortTest.Analyse(wrongDpi.Desktop).Best; var merged = ShortTest.DesktopLevels(800).Concat(ShortTest.DesktopLevels(1600)).ToList();
+        Check(wasBest < 1000 && Near(nowBest, 1600, 200) && wrongDpi.Desktop.All(b => merged.Contains(b.Level)) && wrongDpi.Fps.All(b => Fps.Levels(new Decision { Best = 20 }).Concat(Fps.Levels(null)).Contains(b.Level)),
+            $"DPI 填错后重新换算：建议从 {wasBest:0} 改为 {nowBest:0}，档位与新成绩对得上");
+
+        // 鼠标 DPI 很高（36000）：第一次测试仍在常见范围，灵敏度不能被四舍五入，监测前要先调低
+        var high = Filled(36000, 1); high.Desktop.Clear(); high.Game = "CS2 / CS:GO"; high.Sens = 0.025;
+        var fpsOnly = Recommendation.Build(high, 36000, 1920); high.Desktop = Filled(36000, 1).Desktop; var full = Recommendation.Build(high, 36000, 1920);
+        var first = ShortTest.FirstLevels(36000);
+        Check(first[0] >= 400 && first.Last() <= 3300 && Math.Abs(double.Parse(Units.SensText(fpsOnly.Sens)) / fpsOnly.Sens - 1) < .005 && Near(fpsOnly.EasySens * fpsOnly.EasyDpi, fpsOnly.Edpi, .01)
+            && Units.SensText(280 / 36000.0) == "0.00778" && Units.SensText(1.2222) == "1.222" && full.Dpi <= 2400 && Near(full.Sens * full.Dpi, full.Edpi, .01)
+            && DailyPlan.BetterDpi(36000, 1200, 2) == 1800 && DailyPlan.BetterDpi(1600, 1200, 3) == 0,
+            $"鼠标 36000 DPI：第一次测 {first[0]} 到 {first.Last()}，只测 FPS 时灵敏度 {Units.SensText(fpsOnly.Sens)}（或 {fpsOnly.EasyDpi} DPI × {Units.SensText(fpsOnly.EasySens)}），测完桌面建议 {full.Dpi} DPI × {Units.SensText(full.Sens)}");
+
+        // 在游戏里实测的系数：DPI 填错时也对；改 DPI 或灵敏度后，转一圈的距离跟着变，建议的手感不变
+        var df = Filled(1600, 1); df.Game = "三角洲行动"; df.Sens = 3; df.Dpi = 36000; df.TurnMeasured(12000 / 36000.0 * 2.54);
+        double yaw = df.CustomYaw, cm0 = df.CustomCm; Func<double> ratio = () => { var x = Recommendation.Build(df, 1600, 1920); return x.Edpi * x.Cm360 * yaw; }; double r0 = ratio(); df.Dpi = 1600; df.TurnFollows(); double cm1 = df.CustomCm; df.Sens = 1.5; df.TurnFollows();
+        Check(Near(yaw, .01, 1e-6) && Near(cm1, 19.05, .01) && Near(df.CustomCm, 38.1, .01) && Near(r0, Units.Turn, .1) && Near(ratio(), Units.Turn, .1)
+            && Turns.Counts(new long[] { 12000, 12050 }, Turns.LeastCounts(36000)) > 0 && Game.Find("三角洲行动").Custom,
+            $"三角洲这类要实测的游戏：36000 DPI 时转一圈 {cm0:0.00} cm，改为 1600 后 {cm1:0.0} cm，灵敏度减半后 {df.CustomCm:0.0} cm，换算关系不变");
+
         // 日常监测：同一天的两段必须是不同的档，各档出现次数接近
         var s3 = new Store { Dpi = 1600 }; s3.Monitor.Arms = new List<int> { 4, 6, 8 }; bool differ = true; var used = new List<int>();
         for (int k = 0; k < 60; k++) { int x = DailyPlan.Next(s3, rnd), y = DailyPlan.Next(s3, rnd, x); differ &= x != y; used.Add(x); used.Add(y); if (k % 2 == 0) { int z = DailyPlan.Next(s3, rnd, x, y); differ &= z != x && z != y; used.Add(z); } }

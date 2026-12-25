@@ -178,6 +178,9 @@ namespace DpiFinder
         {
             DoubleBuffered = true; ResizeRedraw = true; Cursor = Cursors.IBeam; Box.AccessibleName = name;
             Controls.Add(Box); Click += delegate { Box.Focus(); };
+            // 点进来就全选，直接输入会替换旧数字；再点一次可以放置光标
+            bool fresh = false; Box.Enter += delegate { fresh = true; Box.SelectAll(); };
+            Box.MouseUp += delegate { if (fresh && Box.SelectionLength == 0) Box.SelectAll(); fresh = false; };
             Box.GotFocus += delegate { Invalidate(); }; Box.LostFocus += delegate { Invalidate(); };
         }
         protected override void OnLayout(LayoutEventArgs e)
@@ -240,10 +243,10 @@ namespace DpiFinder
             using (var tick = new Pen(Ui.OnDeepDim, 1.4f * s)) using (var minor = new Pen(Color.FromArgb(0x52, 0x78, 0x6C), 1.2f * s))
             using (var dark = new Pen(Color.FromArgb(0x23, 0x80, 0x62), 1.2f * s))
             {
-                for (double v = 100; v <= Math.Pow(2, b); v += v < 1000 ? 50 : v < 3200 ? 100 : 400)
+                for (double v = 100; v <= Math.Pow(2, b); v += v < 1000 ? 50 : v < 3200 ? 100 : v < 6400 ? 400 : v < 12800 ? 800 : 3200)
                 {
                     float x = X(v); if (x < r.Left - 1) continue;
-                    bool major = v == 200 || v == 400 || v == 800 || v == 1600 || v == 3200 || v == 6400;
+                    bool major = v == 200 || v == 400 || v == 800 || v == 1600 || v == 3200 || v == 6400 || v == 12800 || v == 25600;
                     bool inBand = high > 0 && v >= low && v <= high;
                     g.DrawLine(inBand ? dark : major ? tick : minor, x, baseY, x, baseY - (major ? 16 : 8) * s);
                     if (major) Ui.Draw(g, v.ToString("0"), Ui.Num(13 * s), Ui.OnDeepDim, x, baseY + 6 * s, 0, 0);
@@ -266,14 +269,14 @@ namespace DpiFinder
     /// <summary>与主界面同风格的确认框。</summary>
     sealed class UiDialog : Form
     {
-        readonly string title, body; readonly UiButton ok, cancel;
+        readonly string title, body; readonly UiButton ok, cancel; DialogResult second = DialogResult.Cancel;
         UiDialog(string title, string body, string yes, string no)
         {
             this.title = title; this.body = body; Text = "DPI Finder"; BackColor = Ui.Paper; Icon = Ui.MakeIcon();
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false; ShowInTaskbar = false; DoubleBuffered = true; KeyPreview = true;
             ok = new UiButton(yes, Look.Primary, () => { DialogResult = DialogResult.OK; });
             Controls.Add(ok);
-            if (no != null) { cancel = new UiButton(no, Look.Quiet, () => { DialogResult = DialogResult.Cancel; }); Controls.Add(cancel); }
+            if (no != null) { cancel = new UiButton(no, Look.Quiet, () => { DialogResult = second; }); Controls.Add(cancel); }
         }
         protected override void OnLoad(EventArgs e)
         {
@@ -295,6 +298,12 @@ namespace DpiFinder
         public static bool Ask(IWin32Window owner, string title, string body, string yes, string no)
         {
             using (var d = new UiDialog(title, body, yes, no) { StartPosition = FormStartPosition.Manual }) return d.ShowDialog(owner) == DialogResult.OK;
+        }
+        /// <summary>两个选择都不是“取消”时用：第一个返回 1，第二个返回 2，直接关掉返回 0。</summary>
+        public static int Pick(IWin32Window owner, string title, string body, string first, string other)
+        {
+            using (var d = new UiDialog(title, body, first, other) { StartPosition = FormStartPosition.Manual, second = DialogResult.No })
+            { var r = d.ShowDialog(owner); return r == DialogResult.OK ? 1 : r == DialogResult.No ? 2 : 0; }
         }
         public static void Tell(IWin32Window owner, string title, string body) { Ask(owner, title, body, "知道了", null); }
     }

@@ -73,6 +73,30 @@ namespace DpiFinder
         [DataMember] public List<DayRecord> Days;
         [DataMember] public MonitorState Monitor;
         [DataMember] public SavedPointer Original;
+        [DataMember] public bool DpiKnown;     // 用户确认、量过或自己填过 DPI。没有时，第一次测试前要先确认
+        [DataMember] public double TestedDpi;  // 已有成绩是按哪个 DPI 算的
+
+        [DataMember] public double CustomYaw;  // 实测出的系数：灵敏度为 1 时每个计数转动的角度。只取决于游戏，改 DPI 和灵敏度都不变
+        [DataMember] public string CustomGame; // 上面的系数属于哪个游戏
+
+        /// <summary>填了或测了新的转一圈距离：由此算出这个游戏的系数。</summary>
+        public void TurnMeasured(double cm) { CustomCm = cm; CustomYaw = 0; TurnFollows(); }
+
+        /// <summary>DPI 或灵敏度变了，转一圈的距离要跟着变。系数还没有时，数值一齐就算出来。</summary>
+        public void TurnFollows()
+        {
+            if (Sens <= 0 || Dpi <= 0) return;
+            if (CustomYaw > 0) CustomCm = Units.Cm360(Dpi * Sens, CustomYaw);
+            else if (CustomCm > 0) CustomYaw = Units.Turn / (CustomCm * Dpi * Sens);
+        }
+
+        /// <summary>DPI 之前填错了：真实值是原来的 k 倍，已有成绩的速度也都要乘上 k。</summary>
+        public void Rescale(double k)
+        {
+            foreach (var b in Desktop) b.Level = ShortTest.Snap(b.Level * k);
+            foreach (var b in Fps) b.Level = DpiFinder.Fps.Snap(b.Level * k);
+            foreach (var d in Days) d.Level *= k;
+        }
 
         public Store() { Defaults(default(StreamingContext)); }
 
