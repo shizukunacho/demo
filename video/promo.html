@@ -165,7 +165,7 @@ function end(t) {
 async function render(t) {
   g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1;
   if (t < 6) hook(t); else if (t < 12) question(t);
-  else if (t < 16) footage(t, await load(`assets/desktop/${String(Math.floor((t - 12) * 90 + 1.001)).padStart(4, 0)}.jpg`), 12, "点 6 分钟圆点", "程序自动模拟 6 档速度，不用改鼠标设置");
+  else if (t < 16) footage(t, await load(`assets/desktop/${String(Math.floor((t - 12) * 90 + 1.001)).padStart(4, 0)}.jpg`), 12, "点 2 分钟圆点", "程序自动模拟 6 档速度，不用改鼠标设置");
   else if (t < 20) footage(t, await load(`assets/fps/${String(Math.floor((t - 16) * 90 + 1.001)).padStart(4, 0)}.jpg`), 16, "FPS 瞄准也能测", "CS2、Valorant、Apex 等，三角洲转两圈就行");
   else if (t < 27) moves(t); else if (t < 33) result(t); else if (t < 36.9) daily(t); else end(t);
 }

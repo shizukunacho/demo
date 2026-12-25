@@ -22,7 +22,6 @@ namespace DpiFinder
         [DllImport("kernel32.dll")] public static extern bool SetWaitableTimer(IntPtr h, ref long due, int period, IntPtr done, IntPtr arg, bool resume);
         [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr h, uint ms);
         [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
-        [DllImport("imm32.dll")] public static extern IntPtr ImmAssociateContext(IntPtr window, IntPtr context);
         [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);

@@ -15,13 +15,13 @@ namespace DpiFinder
     /// </summary>
     sealed class ArenaForm : Form
     {
-        internal enum Phase { Ready, Run, Rate, Paused, Done }
+        internal enum Phase { Ready, Run, Paused, Done }
         sealed class Block { public double Level; public string Round; public bool Practice; }
         struct Combo { public double Distance, Size; public int Index; }
         struct Target { public double X, Y, Size; }
         sealed class Trial { public Combo Combo; public double Time; public int Misses; public MoveStats Move; }
 
-        const int Warmup = 3;               // 每组前几次用来适应新速度，不计分
+        const int Warmup = 3;               // 每组前几次用来适应新速度，不计分。都用大圆点，远中近各一次
         const int Margin_ = 40;
 
         readonly TestMode mode;
@@ -29,12 +29,12 @@ namespace DpiFinder
         readonly RawMouse mouse;
         readonly Action<List<BlockRecord>> roundDone;
         readonly List<Block> blocks = new List<Block>();
+        readonly int total; readonly double fastest;      // 计分的组数；可能测到的最快速度
         readonly List<BlockRecord> pending = new List<BlockRecord>();
         readonly Dictionary<IntPtr, int> devices = new Dictionary<IntPtr, int>();
         readonly Random rnd = new Random();
 
         internal Phase State = Phase.Ready;
-        Phase resume;
         int index;
         internal double X, Y;               // 光标或准星位置
         internal double TX, TY, TSize;      // 当前目标
@@ -47,7 +47,8 @@ namespace DpiFinder
         public readonly Dictionary<double, List<PointF[]>> Paths = new Dictionary<double, List<PointF[]>>();
         public string MouseId { get; private set; }
 
-        public ArenaForm(TestMode mode, double dpi, double[] levels, RawMouse mouse, Action<List<BlockRecord>> roundDone)
+        /// <summary>first：第一次测试，测完给定的 6 档后，再把最有希望的几档各测一组。否则把给定的几档测一轮。</summary>
+        public ArenaForm(TestMode mode, double dpi, double[] levels, bool first, RawMouse mouse, Action<List<BlockRecord>> roundDone)
         {
             this.mode = mode; this.dpi = dpi; this.mouse = mouse; this.roundDone = roundDone;
             FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.Manual;
@@ -55,16 +56,12 @@ namespace DpiFinder
             TopMost = true; ShowInTaskbar = false; BackColor = Ui.Field; KeyPreview = true; Text = "DPI 测试";
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
 
-            blocks.Add(new Block { Level = levels[levels.Length / 2 - 1], Practice = true });
-            var order = Shuffle(levels);
-            for (int r = 0; r < ShortTest.Rounds; r++)
-            {
-                // 第二轮与第一轮顺序相反，抵消顺序影响
-                if (r == 1) order = Enumerable.Reverse(order).ToArray(); else if (r > 1) order = Shuffle(levels);
-                string id = Guid.NewGuid().ToString("N").Substring(0, 8);
-                blocks.AddRange(order.Select(l => new Block { Level = l, Round = id }));
-            }
+            total = levels.Length + (first ? ShortTest.Focus : 0); fastest = first && mode == TestMode.Desktop ? Math.Max(levels.Max(), 4 * dpi) : levels.Max();
+            blocks.Add(new Block { Level = levels.OrderBy(v => v).ElementAt(levels.Length / 2 - 1), Practice = true });
+            AddRound(levels, Guid.NewGuid().ToString("N").Substring(0, 8));
         }
+
+        void AddRound(double[] levels, string id) { blocks.AddRange(Shuffle(levels).Select(l => new Block { Level = l, Round = id })); }
 
         // ---- 几何 ----
         double[] Distances { get { return mode == TestMode.Desktop ? new[] { 0.10, 0.35, 0.70 }.Select(f => f * ClientSize.Width).ToArray() : new double[] { 6, 18, 45 }; } }
@@ -73,7 +70,7 @@ namespace DpiFinder
             get
             {
                 var s = mode == TestMode.Desktop ? new double[] { 6, 16, 40 }.Select(v => v * DeviceDpi / 96).ToArray() : new[] { 0.8, 1.6, 3.2 };
-                s[0] = ShortTest.SmallTarget(s[0], blocks.Max(b => GainOf(b.Level)));    // 所有档位用同样的大小，比较才公平
+                s[0] = ShortTest.SmallTarget(s[0], GainOf(fastest));    // 所有档位用同样的大小，比较才公平
                 return s;
             }
         }
@@ -92,14 +89,14 @@ namespace DpiFinder
 
         T[] Shuffle<T>(IEnumerable<T> s) { return s.OrderBy(_ => rnd.Next()).ToArray(); }
 
-        /// <summary>安排一组目标：每种“距离 × 大小”正好各一次，随机方向，并保证都放得进屏幕。</summary>
+        /// <summary>安排一组目标：远中近 × 大小两种，正好各一次，随机方向，并保证都放得进屏幕。中等大小最分不出快慢，所以不测，省下三分之一的时间。</summary>
         void PlanBlock()
         {
             var sizes = Sizes;
             var all = Distances.SelectMany((d, i) => sizes.Select((s, j) => new Combo { Distance = d, Size = s, Index = i * 3 + j })).ToArray();
             for (int attempt = 0; ; attempt++)
             {
-                combos = Shuffle(all).Take(Warmup).Concat(Shuffle(all)).ToArray();
+                combos = (blocks[index].Practice ? new Combo[0] : Shuffle(all.Where(c => c.Index % 3 == 2))).Concat(Shuffle(all.Where(c => c.Index % 3 != 1))).ToArray();
                 targets = new Target[combos.Length];
                 double x = X, y = Y; int i = 0;
                 for (; i < combos.Length; i++)
@@ -121,7 +118,6 @@ namespace DpiFinder
         }
 
         // ---- 流程 ----
-        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Native.ImmAssociateContext(Handle, IntPtr.Zero); }     // 不让输入法截走评分用的 1 2 3
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
@@ -150,12 +146,12 @@ namespace DpiFinder
         void Pause()
         {
             if (State == Phase.Paused || State == Phase.Done) return;
-            resume = State; State = Phase.Paused; Cursor.Clip = Rectangle.Empty; Invalidate();
+            State = Phase.Paused; Cursor.Clip = Rectangle.Empty; Invalidate();
         }
 
         void Resume()
         {
-            State = resume == Phase.Rate ? Phase.Rate : Phase.Ready;
+            State = Phase.Ready;      // 这一组重新开始
             Activate(); Hold(); Invalidate();
         }
 
@@ -167,11 +163,6 @@ namespace DpiFinder
             base.OnKeyDown(e);
             if (e.KeyCode == Keys.Escape) { if (State == Phase.Paused || State == Phase.Done) Close(); else Pause(); return; }
             if (State == Phase.Paused && e.KeyCode == Keys.Space) { Resume(); return; }
-            if (State == Phase.Rate)
-            {
-                int f = e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D3 ? e.KeyCode - Keys.D0 : e.KeyCode >= Keys.NumPad1 && e.KeyCode <= Keys.NumPad3 ? e.KeyCode - Keys.NumPad0 : 0;
-                if (f > 0) Rate(f);
-            }
         }
 
         void OnRaw(MouseEventRaw e)
@@ -196,7 +187,7 @@ namespace DpiFinder
             }
             if (e.LeftDown)
             {
-                if (State == Phase.Ready) { PlanBlock(); trials.Clear(); State = Phase.Run; NextTarget(); }
+                if (State == Phase.Ready) StartBlock();
                 else if (State == Phase.Run) Click_(e.Time);
             }
         }
@@ -208,6 +199,8 @@ namespace DpiFinder
             if (mode == TestMode.Desktop) { InvalidateCursor(cursorX, cursorY); InvalidateCursor(cursorX = X, cursorY = Y); } else Invalidate();
             KeepPainting();
         }
+
+        void StartBlock() { PlanBlock(); trials.Clear(); State = Phase.Run; NextTarget(); }
 
         void NextTarget()
         {
@@ -225,8 +218,7 @@ namespace DpiFinder
             if (!block.Practice && trials.Count >= Warmup && combos[trials.Count].Index >= 3) KeepPath(block.Level);
             trials.Add(new Trial { Combo = combos[trials.Count], Time = time - shownAt, Misses = misses, Move = move });
             if (trials.Count < combos.Length) { NextTarget(); return; }
-            if (block.Practice) { index++; State = Phase.Ready; } else State = Phase.Rate;
-            Invalidate();
+            if (block.Practice) { index++; State = Phase.Ready; Invalidate(); } else Finish();
         }
 
         void KeepPath(double level)
@@ -237,13 +229,14 @@ namespace DpiFinder
             list.Add(samples.Select(s => new PointF((float)(((s.X - s0.X) * dx + (s.Y - s0.Y) * dy) / d2), (float)((-(s.X - s0.X) * dy + (s.Y - s0.Y) * dx) / d2))).ToArray());
         }
 
-        void Rate(int feel)
+        /// <summary>记下这一组，直接接着测下一组。</summary>
+        void Finish()
         {
             var b = blocks[index];
             var used = trials.Skip(Warmup).ToList();
             pending.Add(new BlockRecord
             {
-                Round = b.Round, Date = DateTime.Now.ToString("yyyy-MM-dd"), Level = b.Level, Feel = feel,
+                Round = b.Round, Date = DateTime.Now.ToString("yyyy-MM-dd"), Level = b.Level,
                 LogTime = used.Average(t => Math.Log(t.Time)), Time = used.Average(t => t.Time),
                 SmallTime = used.Where(t => t.Combo.Index % 3 == 0).Average(t => t.Time),
                 Corrections = used.Average(t => t.Move.Corrections), Landing = used.Average(t => t.Move.Landing),
@@ -253,10 +246,15 @@ namespace DpiFinder
             });
             index++;
             // 只保存完整的一轮，否则各档的练习程度不对等
-            if (index == blocks.Count || blocks[index].Round != b.Round) { roundDone(pending.ToList()); pending.Clear(); }
-            State = index == blocks.Count ? Phase.Done : Phase.Ready;
-            Invalidate();
-            if (State == Phase.Done) BeginInvoke(new Action(Close));
+            if (index == blocks.Count)
+            {
+                var round = pending.ToList(); pending.Clear(); roundDone(round);
+                if (index <= total)
+                    AddRound(ShortTest.Next(round, mode == TestMode.Fps ? Fps.Ladder : ShortTest.Ladder, total + 1 - index, mode == TestMode.Fps ? double.MaxValue : fastest, mode == TestMode.Fps ? 2 : 0), b.Round + "+");
+            }
+            if (index < blocks.Count) { StartBlock(); return; }
+            State = Phase.Done; Invalidate();
+            BeginInvoke(new Action(Close));
         }
 
         // ---- 绘制 ----
@@ -338,8 +336,9 @@ namespace DpiFinder
             DrawProgress(g);
             if (absoluteSeen && devices.Count == 0) Card(g, "这不是普通鼠标的信号", "远程桌面、虚拟机和数位板无法测试，按两次 Esc 退出");
             else if (State == Phase.Ready && index == 0) Card(g, mode == TestMode.Fps ? "把准星移到圆点上，点击" : "点击出现的圆点", "又快又准。先练习一组，点击鼠标开始", "按鼠标 " + dpi + " DPI 测试。如果不对，请按 Esc 回去修改");
-            else if (State == Phase.Ready) Card(g, "速度变了", "先晃几下适应，准备好后点击开始");
-            else if (State == Phase.Rate) Card(g, "刚才的速度感觉如何？", null);
+            else if (State == Phase.Ready && index == 1) Card(g, "练习结束，正式开始", "中途速度会变几次，照常点就行。点击鼠标开始");
+            else if (State == Phase.Ready) Card(g, "继续测试", "这一组重新开始，点击鼠标继续");
+            else if (State == Phase.Run && index > 1 && trials.Count < Warmup) Ui.Draw(g, "速度变了", Ui.Text(20 * Unit, true), Ui.Ink, ClientSize.Width / 2f, 20 * Unit, 0, 0);
             else if (State == Phase.Paused) Card(g, "已暂停", "点击继续，当前这组会重新开始；按 Esc 退出");
 
             if (mode == TestMode.Desktop) DrawCursor(g); else if (State != Phase.Paused) DrawCrosshair(g);
@@ -347,30 +346,21 @@ namespace DpiFinder
 
         void DrawProgress(Graphics g)
         {
-            float u = Unit, x = 24 * u, y = 24 * u; int n = blocks.Count - 1;
+            float u = Unit, x = 24 * u, y = 24 * u; int n = total;
             for (int i = 1; i <= n; i++, x += 22 * u)
             {
                 Ui.Fill(g, new RectangleF(x, y, 18 * u, 6 * u), 3 * u, i < index ? Ui.Accent : i == index ? Ui.Sun : Color.FromArgb(0xCF, 0xD9, 0xD4));
-                if (i % 6 == 0) x += 8 * u;
             }
             Ui.Draw(g, index == 0 ? "练习" : "Esc 暂停", Ui.Text(13 * u), Ui.Dim, x + 8 * u, y - 6 * u);
         }
 
-        /// <summary>说明卡片。detail 为空时显示三个评分按键。</summary>
         void Card(Graphics g, string title, string detail, string note = null)
         {
-            float u = Unit, w = 520 * u, h = (detail == null ? 190 : note != null ? 160 : 132) * u, x = (ClientSize.Width - w) / 2, y = ClientSize.Height * 0.30f - h / 2, cx = x + w / 2;
+            float u = Unit, w = 520 * u, h = (note != null ? 160 : 132) * u, x = (ClientSize.Width - w) / 2, y = ClientSize.Height * 0.30f - h / 2, cx = x + w / 2;
             Ui.Fill(g, new RectangleF(x, y, w, h), 14 * u, Ui.Deep);
             Ui.Draw(g, title, Ui.Text(24 * u, true), Color.White, cx, y + 28 * u, 0, 0);
-            if (detail != null) { Ui.Draw(g, detail, Ui.Text(15 * u), note != null ? Color.White : Ui.OnDeepDim, cx, y + 76 * u, 0, 0); if (note != null) Ui.Draw(g, note, Ui.Text(14 * u), Ui.OnDeepDim, cx, y + 112 * u, 0, 0); return; }
-            string[] names = { "太慢", "刚好", "太快" };
-            for (int i = 0; i < 3; i++)
-            {
-                float kx = cx + (i - 1) * 140 * u;
-                Ui.Fill(g, new RectangleF(kx - 24 * u, y + 82 * u, 48 * u, 48 * u), 9 * u, i == 1 ? Ui.Sun : Color.White);
-                Ui.Centre(g, (i + 1).ToString(), Ui.Num(24 * u), Ui.Deep, kx, y + 106 * u);
-                Ui.Draw(g, names[i], Ui.Text(14 * u), Ui.OnDeepDim, kx, y + 140 * u, 0, 0);
-            }
+            Ui.Draw(g, detail, Ui.Text(15 * u), note != null ? Color.White : Ui.OnDeepDim, cx, y + 76 * u, 0, 0);
+            if (note != null) Ui.Draw(g, note, Ui.Text(14 * u), Ui.OnDeepDim, cx, y + 112 * u, 0, 0);
         }
 
         void DrawTarget(Graphics g, double x, double y, double r)

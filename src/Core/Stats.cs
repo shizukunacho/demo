@@ -26,6 +26,7 @@ namespace DpiFinder
         public double Confidence;         // 建议速度与最佳相差不到 5% 的概率
         public double EdgeRisk;           // 首档或末档明显优于中间各档的概率
         public bool Preliminary;          // 数据太少，只能算初步结果
+        public int More;                  // 至少还要测几次，才不算初步结果
         public bool Enough;               // 还不够可靠，但再测多半也差不了多少
         /// <summary>不用再测：已经可靠，或再测也差不了多少。</summary>
         public bool Settled { get { return Reliable || Enough && !Preliminary; } }
@@ -74,11 +75,12 @@ namespace DpiFinder
         /// 贝叶斯线性模型 ln(用时) = 档位 + 干扰项 + 误差。从后验分布抽样，
         /// 计算每一档与最佳档相差不到 5% 的概率。数据不足时返回 null。
         /// </summary>
-        public static Decision Decide(IList<Unit> units)
+        /// <param name="soft">各干扰项的先验强度（误差方差 ÷ 干扰项方差）。0 或省略表示大小完全不知道；大于 0 表示知道它不会太大。</param>
+        public static Decision Decide(IList<Unit> units, double[] soft = null)
         {
             if (units.Count == 0) return null;
             var levels = units.Select(u => u.Level).Distinct().OrderBy(v => v).ToArray();
-            int L = levels.Length, K = units[0].Nuisance.Length, P = L + K, df = units.Count - P;
+            int L = levels.Length, K = units[0].Nuisance.Length, P = L + K, df = units.Count - P + (soft == null ? 0 : soft.Count(v => v > 0));
             if (L < 2 || df < 1) return null;
 
             var rows = units.Select(u =>
@@ -91,7 +93,7 @@ namespace DpiFinder
             // 同一天内的几段共享当天的状态。这部分波动占多大比例并不知道，逐个尝试，按数据支持的程度加权
             // 只有一段的日子也带着当天的状态，波动比段内大，不能漏掉
             var groups = units.Select((u, n) => n).Where(n => units[n].Group != null).GroupBy(n => units[n].Group).Select(g => g.ToArray()).ToArray();
-            var fits = (groups.All(g => g.Length < 2) ? new[] { 0.0 } : new[] { 0, .25, .5, 1, 2, 4, 8 }).Select(ratio => new Fit(rows, units, groups, ratio, L, P, df)).ToArray();
+            var fits = (groups.All(g => g.Length < 2) ? new[] { 0.0 } : new[] { 0, .25, .5, 1, 2, 4, 8 }).Select(ratio => new Fit(rows, units, groups, ratio, soft, L, P, df)).ToArray();
             double bestLog = fits.Max(f => f.Log), total = fits.Sum(f => Math.Exp(f.Log - bestLog));
             var prior = new double[L, L];
             for (int i = 0; i < L; i++)
@@ -165,12 +167,27 @@ namespace DpiFinder
             return r2;
         }
 
+        /// <summary>
+        /// 按现有成绩粗略估计各档的 ln(用时)（只差一个常数），用来决定接下来测哪几档。和 Decide 用同样的平滑先验，
+        /// 但假定误差大小已知（每组约 12%），所以一轮的数据也能用。
+        /// </summary>
+        public static double[] Expect(double[] levels, double[] y, string[] rounds, double[] at)
+        {
+            int n = levels.Length; double mean = y.Average(); var v = new double[n, n];
+            Func<double, double, double> near = (a, b) => { double o = Math.Log(a / b, 2) / PriorOctaves; return PriorSd * PriorSd * Math.Exp(-o * o / 2); };
+            for (int i = 0; i < n; i++)
+                for (int j = 0; j < n; j++) v[i, j] = near(levels[i], levels[j]) + 100 + (rounds[i] == rounds[j] ? 0.01 : 0) + (i == j ? 0.0144 : 0);      // 100：总体快慢不设限；0.01：各轮的状态不同
+            var inv = Invert(v); var w = new double[n];
+            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) w[i] += inv[i, j] * (y[j] - mean);
+            return at.Select(l => Enumerable.Range(0, n).Sum(i => near(l, levels[i]) * w[i])).ToArray();
+        }
+
         /// <summary>给定“当天状态的方差 ÷ 段内方差”之后的广义最小二乘拟合。</summary>
         sealed class Fit
         {
             public readonly double[] Beta; public readonly double[,] Info; public readonly double Rss, Mean, Log;
 
-            public Fit(double[][] rows, IList<Unit> units, int[][] groups, double ratio, int L, int P, int df)
+            public Fit(double[][] rows, IList<Unit> units, int[][] groups, double ratio, double[] soft, int L, int P, int df)
             {
                 var xtx = new double[P, P]; var xty = new double[P]; double logV = 0;
                 for (int n = 0; n < rows.Length; n++)
@@ -187,7 +204,7 @@ namespace DpiFinder
                         for (int i = 0; i < P; i++) { xty[i] -= c * x[i] * y; for (int j = 0; j < P; j++) xtx[i, j] -= c * x[i] * x[j]; }
                         logV += Math.Log(1 + ratio * g.Length);
                     }
-                for (int i = 0; i < P; i++) xtx[i, i] += 1e-6;
+                for (int i = 0; i < P; i++) xtx[i, i] += 1e-6 + (i >= L && soft != null ? soft[i - L] : 0);
                 var inv = Invert(xtx);
                 Beta = new double[P];
                 for (int i = 0; i < P; i++) for (int j = 0; j < P; j++) Beta[i] += inv[i, j] * xty[j];
@@ -199,6 +216,7 @@ namespace DpiFinder
                     Rss += e[n] * e[n];
                 }
                 if (ratio > 0) foreach (var g in groups) { double y = g.Sum(n => e[n]); Rss -= ratio / (1 + ratio * g.Length) * y * y; }
+                if (soft != null) for (int i = L; i < P; i++) Rss += soft[i - L] * Beta[i] * Beta[i];
                 Rss = Math.Max(Rss, df * 1e-4);
                 Info = Invert(Sub(inv, L));            // 消去干扰项后，档位效应的信息矩阵
                 Mean = Beta.Take(L).Average();

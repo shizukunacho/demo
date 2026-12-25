@@ -109,9 +109,9 @@ foreach ($m in 'desktop', 'fps') {
   Remove-Item paint.txt -ErrorAction Ignore
   $p = Start-Process $debug "--bot $m" -PassThru; $n = 0; $key = if ($m -eq 'fps') { 'Fps' } else { 'Desktop' }
   Start-Sleep 5; Shot "$m-running"
-  for ($t = 0; $t -lt 90 -and $n -lt 18; $t += 2) { Start-Sleep 2; $n = @((Read-Data).$key).Count }
+  for ($t = 0; $t -lt 90 -and $n -lt 10; $t += 2) { Start-Sleep 2; $n = @((Read-Data).$key).Count }
   Start-Sleep 3; Shot "$m-result"
-  Check ($n -eq 18 -and !$p.HasExited) "$m test saved $n of 18 blocks in about $t s"
+  Check ($n -eq 10 -and !$p.HasExited) "$m test saved $n of 10 blocks in about $t s"
   Note "$m painting: $(if (Test-Path paint.txt) { Get-Content paint.txt } else { 'not measured' })"
   End $p
 }
@@ -202,9 +202,9 @@ $p = Start-Process $debug '--bot quit' -PassThru; [void]$p.Handle; $gone = $p.Wa
 Check ($gone -and $p.ExitCode -eq 0 -and !(Test-Path $err)) "leaving from the tray during a test: exited $gone, code $($p.ExitCode), error report $(Test-Path $err)"
 End $p
 
-# 4. 弹窗与评分卡片的样子
+# 4. 弹窗的样子
 $rows = foreach ($r in 1..3) { foreach ($q in @(400, .42), @(566, .3), @(800, .18), @(1131, .08), @(1600, 0), @(2263, .03)) {
-  @{ Round = "r$r"; Date = '2026-01-01'; Level = $q[0]; LogTime = 6.7 + $q[1] + .01 * $r; Time = 900; SmallTime = 1100; Feel = 2 } } }
+  @{ Round = "r$r"; Date = '2026-01-01'; Level = $q[0]; LogTime = 6.7 + $q[1] + .01 * $r; Time = 900; SmallTime = 1100 } } }
 Seed (@{ Dpi = 800; DpiKnown = $true; Desktop = $rows } | ConvertTo-Json -Depth 5)
 $p = Start-Process $debug '--bot script "570,358 wait wait wait"' -PassThru; Start-Sleep 6; Shot 'dialog'; End $p
 

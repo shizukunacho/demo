@@ -21,13 +21,13 @@ namespace DpiFinder
             var d = ShortTest.Analyse(blocks);
             if (d == null) return null;
             var v = new ResultView { Title = title, XTitle = xTitle, D = d, Current = current, Name = name, Paths = paths, IsDpi = isDpi };
-            v.Head = new[] { "速度", "一般用时", "小目标", "冲过头", "中途停顿", "修正次数", "点偏", "刚好" };
+            v.Head = new[] { "速度", "一般用时", "小目标", "冲过头", "中途停顿", "修正次数", "点偏" };
             var times = ShortTest.Times(blocks);
             v.Rows = d.Levels.Select(l =>
             {
                 var b = blocks.Where(x => x.Level == l).ToList();
                 return new[] { name(l), Ms(Math.Exp(times.Where((t, i) => blocks[i].Level == l).Average())), Ms(b.Average(x => x.SmallTime)), Pct(b.Average(x => x.Overshoot)), Pct(b.Average(x => x.Stall)),
-                    b.Average(x => x.Corrections).ToString("0.0"), b.Average(x => x.Misses).ToString("0.0"), b.Count(x => x.Feel == 2) + "/" + b.Count };
+                    b.Average(x => x.Corrections).ToString("0.0"), b.Average(x => x.Misses).ToString("0.0") };
             }).ToList();
 
             double mid = d.Levels.OrderBy(l => Math.Abs(Math.Log(l / d.Best))).First();
@@ -47,8 +47,8 @@ namespace DpiFinder
             if (v.Beyond) v.Notes.Insert(0, !limit
                 ? "再测一次，程序会自动移动范围。"
                 : "这已经是程序能测的极限。请以它为起点，再按手感微调。");
-            else if (d.Preliminary) v.Unsure = "只测了一次，再测一次才能算出把握。";
-            if (!v.Beyond && d.Preliminary) v.Notes.Insert(0, "最好改天再测一次，多次成绩会自动合并。");
+            else if (d.Preliminary) v.Unsure = "再测 " + d.More + " 次才能算出把握。";
+            if (!v.Beyond && d.Preliminary) v.Notes.Insert(0, "每次测试的成绩会自动合并。隔一段时间再测，结果更有代表性。");
             else if (!v.Beyond && !d.Reliable) v.Notes.Insert(0, d.Prob.Min() > .5 ? "各档差别很小，速度对你影响不大，不用再测。" : d.Enough ? "已经测得够多，再测多半也差不了多少，可以直接用。" : "把握还不够，再测一次会更准。");
             return v;
         }

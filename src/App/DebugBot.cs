@@ -96,7 +96,6 @@ namespace DpiFinder
                     return;
                 }
                 if (arena.State == ArenaForm.Phase.Ready) { if (++wait > 3) { wait = 0; Click(); } return; }
-                if (arena.State == ArenaForm.Phase.Rate) { SendKeys.Send(arena.Gain * main.Store.Dpi > 1500 ? "3" : "2"); return; }
                 if (arena.State != ArenaForm.Phase.Run) return;
                 if (tx != arena.TX) { tx = arena.TX; phase = 0; }
                 double g = arena.Gain, ex = (arena.TX - arena.X) / g, ey = (arena.TY - arena.Y) / g * (mode == TestMode.Fps ? -1 : 1), e = Math.Sqrt(ex * ex + ey * ey);
@@ -125,7 +124,6 @@ namespace DpiFinder
                 if (arena.IsDisposed || arena.State == ArenaForm.Phase.Done) { t.Stop(); return; }
                 double speed = Math.Log(arena.Gain * (mode == TestMode.Fps ? 1 / .1 : main.Store.Dpi / 1130), 2);   // 相对舒适速度的倍数（log2）
                 if (arena.State == ArenaForm.Phase.Ready) { Click(); wait = now + 60; return; }
-                if (arena.State == ArenaForm.Phase.Rate) { SendKeys.Send(speed < -.8 ? "1" : speed > .8 ? "3" : "2"); wait = now + 700; return; }
                 if (arena.State != ArenaForm.Phase.Run) return;
                 double g = arena.Gain, ex = arena.TX - arena.X, ey = arena.TY - arena.Y, e = Math.Sqrt(ex * ex + ey * ey);
                 if (tx != arena.TX) { tx = arena.TX; stage = 0; dur = 0; wait = now + 150 + rnd.Next(60); return; }

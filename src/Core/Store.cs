@@ -18,7 +18,6 @@ namespace DpiFinder
         [DataMember] public double LogTime;
         [DataMember] public double Time, SmallTime, Corrections, Landing, Overshoot, Stall, Misses;
         [DataMember] public double[] Logs;     // 每次点击的 ln(用时)，按“距离 × 大小”组合排列
-        [DataMember] public int Feel;          // 1 太慢 2 刚好 3 太快
     }
 
     /// <summary>日常监测中的一天。只存累计值，不存位置和时间点。</summary>

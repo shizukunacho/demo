@@ -87,7 +87,7 @@ namespace DpiFinder
         public const double Fov = 103;                 // 水平视野
         // 固定刻度，每档约 √2 倍（转一圈的厘米数）。首次测中间的 80 到 14 cm，覆盖常见设置
         public const double SlowestCm = 160, FastestCm = 7;
-        static readonly double[] Ladder = new double[] { SlowestCm, 113, 80, 57, 40, 28, 20, 14, 10, FastestCm }.Select(cm => Math.Round(360 / cm, 4)).ToArray();
+        public static readonly double[] Ladder = new double[] { SlowestCm, 113, 80, 57, 40, 28, 20, 14, 10, FastestCm }.Select(cm => Math.Round(360 / cm, 4)).ToArray();
 
         /// <summary>要测的 6 档。以上次的建议为中心，最佳速度在范围外时会自动移过去。</summary>
         public static double[] Levels(Decision last)
@@ -106,13 +106,28 @@ namespace DpiFinder
     /// <summary>短测试的档位与分析。</summary>
     public static class ShortTest
     {
-        public const int Rounds = 3;
+        // 第一次测试先把 6 档各测一组，再把最有希望的 4 档各测一组，共 10 组；以后每次 8 组，一轮测完
+        public const int Focus = 4, Again = 8;
         static double Step(int i) { return Math.Round(100 * Math.Pow(2, i / 2.0)); }
+        public static readonly double[] Ladder = Enumerable.Range(1, 15).Select(Step).ToArray();      // 141 到 18102，每档 √2 倍
+
+        /// <summary>
+        /// 接下来测哪几档：从目前最快的一档向两侧展开，最远 3 档，还不够就从中间重复。最佳速度靠近边缘时，会自然移到没测过的档。
+        /// top 是不想超过的速度（再快光标就一跳一跳），但比目前最好的快 beyond 档以内总是可以。
+        /// </summary>
+        public static double[] Next(IList<BlockRecord> data, double[] ladder, int count, double top = double.MaxValue, int beyond = 2)
+        {
+            double low = data.Min(b => b.Level) * 0.97, high = data.Max(b => b.Level) * 1.03;
+            var mean = Stats.Expect(data.Select(b => b.Level).ToArray(), Times(data), data.Select(b => b.Round).ToArray(), ladder);
+            int best = Enumerable.Range(0, ladder.Length).Where(i => ladder[i] >= low && ladder[i] <= high).OrderBy(i => mean[i]).First();
+            var order = Enumerable.Range(0, ladder.Length).Where(i => Math.Abs(i - best) <= 3 && (ladder[i] <= top || beyond > 0 && i <= best + beyond)).OrderBy(i => Math.Abs(i - best)).ThenBy(i => mean[i]).ToArray();
+            return Enumerable.Range(0, count).Select(k => ladder[order[k % order.Length]]).ToArray();
+        }
+
         /// <summary>换算后的速度离哪个刻度很近，就算作那一档，才能和以后的成绩合并。</summary>
         public static double Snap(double level) { double l = Step((int)Math.Round(2 * Math.Log(level / 100, 2))); return Math.Abs(Math.Log(l / level)) < 0.01 ? l : Math.Round(level, 1); }
-        // 测满 4 次（12 轮）仍不可靠的人，手里的建议平均只比最佳慢 1% 到 2%，再测几乎没有改善，见 tests
-        public const int EnoughRounds = 12;
-        public const int MinRounds = 6;     // 只测一次（3 轮）时误报“可靠”的风险偏高，见 tests
+        public const int EnoughBlocks = 58;     // 测满 7 次仍不可靠的人，再测几乎没有改善，见 tests
+        public const int MinBlocks = 26;        // 组数太少时误报“可靠”的风险偏高，见 tests
 
         /// <summary>最小目标的直径。一个计数跳 gain 远，直径不到 1.42 倍时有些位置怎么移都点不中。</summary>
         public static double SmallTarget(double wanted, double maxGain) { return Math.Max(wanted, 1.5 * maxGain); }
@@ -133,22 +148,25 @@ namespace DpiFinder
 
         /// <summary>
         /// 每组的平均 ln(用时)，压住走神造成的异常慢点击：先扣除组合难度和整组快慢，
-        /// 超出正常波动 2.5 倍的部分截掉。门槛对所有档位相同，不会偏向某一档。
+        /// 超出正常波动 2 倍的部分截掉。门槛对所有档位相同，不会偏向某一档。
         /// </summary>
         public static double[] Times(IList<BlockRecord> blocks)
         {
             var y = blocks.Select(b => b.LogTime).ToArray();
-            int combos = blocks.Where(b => b.Logs != null).Select(b => b.Logs.Length).DefaultIfEmpty(0).Max();
-            var use = Enumerable.Range(0, blocks.Count).Where(i => blocks[i].Logs != null && blocks[i].Logs.Length == combos).ToArray();
-            if (combos == 0 || use.Length < 6) return y;
-            var hard = new double[combos]; var whole = new double[blocks.Count];
-            for (int pass = 0; pass < 4; pass++)
+            // 旧版本每组 9 次点击，现在 6 次，目标不同，分开处理
+            foreach (var same in Enumerable.Range(0, blocks.Count).Where(i => blocks[i].Logs != null && blocks[i].Logs.Length > 0).GroupBy(i => blocks[i].Logs.Length))
             {
-                for (int c = 0; c < combos; c++) hard[c] = Median(use.Select(i => blocks[i].Logs[c] - whole[i]));
-                foreach (int i in use) whole[i] = Median(blocks[i].Logs.Select((t, c) => t - hard[c]));
+                var use = same.ToArray(); int combos = same.Key;
+                if (use.Length < 6) continue;
+                var hard = new double[combos]; var whole = new double[blocks.Count];
+                for (int pass = 0; pass < 4; pass++)
+                {
+                    for (int c = 0; c < combos; c++) hard[c] = Median(use.Select(i => blocks[i].Logs[c] - whole[i]));
+                    foreach (int i in use) whole[i] = Median(blocks[i].Logs.Select((t, c) => t - hard[c]));
+                }
+                double limit = 2 * 1.4826 * Median(use.SelectMany(i => blocks[i].Logs.Select((t, c) => Math.Abs(t - hard[c] - whole[i]))));
+                foreach (int i in use) y[i] = blocks[i].Logs.Select((t, c) => Math.Min(t, hard[c] + whole[i] + limit)).Average();
             }
-            double limit = 2.5 * 1.4826 * Median(use.SelectMany(i => blocks[i].Logs.Select((t, c) => Math.Abs(t - hard[c] - whole[i]))));
-            foreach (int i in use) y[i] = blocks[i].Logs.Select((t, c) => Math.Min(t, hard[c] + whole[i] + limit)).Average();
             return y;
         }
 
@@ -160,16 +178,19 @@ namespace DpiFinder
 
         public static Decision Analyse(IList<BlockRecord> blocks)
         {
-            var rounds = blocks.Select(b => b.Round).Distinct().ToList(); var y = Times(blocks);
+            var y = Times(blocks);
+            // 每轮一个干扰项，排除每次测试时状态不同。第一次测试的后半段（编号带 +）和前半段是连着测的，
+            // 差别只来自练习和疲劳，不会很大（约 5%），所以给它一个先验，省下数据用来比较各档
+            var rounds = blocks.Select(b => b.Round.TrimEnd('+')).Distinct().Skip(1).ToList(); int whole = rounds.Count;
+            rounds.AddRange(blocks.Select(b => b.Round).Where(r => r.EndsWith("+")).Distinct());
             var d = Stats.Decide(blocks.Select((b, i) => new Unit
             {
                 Level = b.Level,
                 Y = y[i],
-                Preference = (b.Feel == 2 ? 2 : 1) / (1 + b.Corrections),
-                // 每轮一个哑变量，排除越练越熟和疲劳
-                Nuisance = rounds.Skip(1).Select(r => r == b.Round ? 1.0 : 0).ToArray(),
-            }).ToList());
-            if (d != null) { d.Outside = d.EdgeRisk > 0.2; d.AtEdge = d.EdgeRisk > 0.6; d.Preliminary = rounds.Count < MinRounds; if (d.Preliminary) d.Worth = 0.3; d.Enough = rounds.Count >= EnoughRounds || d.Prob.Min() > 0.5; }      // 只测过一次时不轻易建议改，免得来回折腾
+                Preference = 1 / (1 + b.Corrections),
+                Nuisance = rounds.Select((r, k) => (k < whole ? b.Round.TrimEnd('+') : b.Round) == r ? 1.0 : 0).ToArray(),
+            }).ToList(), rounds.Select((r, k) => k < whole ? 0.0 : 5).ToArray());
+            if (d != null) { d.Outside = d.EdgeRisk > 0.2; d.AtEdge = d.EdgeRisk > 0.6; d.Preliminary = blocks.Count < MinBlocks; d.More = (Math.Max(0, MinBlocks - blocks.Count) + Again - 1) / Again; if (d.Preliminary) d.Worth = 0.3; d.Enough = blocks.Count >= EnoughBlocks || d.Prob.Min() > 0.5; }      // 只测过一次时不确定太大，要明显更好才建议换
             return d;
         }
     }
