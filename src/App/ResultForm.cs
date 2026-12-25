@@ -47,7 +47,7 @@ namespace DpiFinder
             if (v.Beyond) v.Notes.Insert(0, !limit
                 ? "再测一次，程序会自动移动范围。"
                 : "这已经是程序能测的极限。请以它为起点，再按手感微调。");
-            else if (d.Preliminary) v.Unsure = "再测 " + d.More + " 次才能算出把握。";
+            else if (d.Preliminary) v.Unsure = "再测 " + d.More + " 次就能算出把握。";
             if (!v.Beyond && d.Preliminary) v.Notes.Insert(0, "每次测试的成绩会自动合并。隔一段时间再测，结果更有代表性。");
             else if (!v.Beyond && !d.Reliable) v.Notes.Insert(0, d.Prob.Min() > .5 ? "各档差别很小，速度对你影响不大，不用再测。" : d.Enough ? "已经测得够多，再测多半也差不了多少，可以直接用。" : "把握还不够，再测一次会更准。");
             return v;

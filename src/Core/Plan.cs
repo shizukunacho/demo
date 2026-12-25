@@ -190,7 +190,7 @@ namespace DpiFinder
                 Preference = 1 / (1 + b.Corrections),
                 Nuisance = rounds.Select((r, k) => (k < whole ? b.Round.TrimEnd('+') : b.Round) == r ? 1.0 : 0).ToArray(),
             }).ToList(), rounds.Select((r, k) => k < whole ? 0.0 : 5).ToArray());
-            if (d != null) { d.Outside = d.EdgeRisk > 0.2; d.AtEdge = d.EdgeRisk > 0.6; d.Preliminary = blocks.Count < MinBlocks; d.More = (Math.Max(0, MinBlocks - blocks.Count) + Again - 1) / Again; if (d.Preliminary) d.Worth = 0.3; d.Enough = blocks.Count >= EnoughBlocks || d.Prob.Min() > 0.5; }      // 只测过一次时不确定太大，要明显更好才建议换
+            if (d != null) { d.Outside = d.EdgeRisk > 0.2; d.AtEdge = d.EdgeRisk > 0.6; d.Preliminary = blocks.Count < MinBlocks; d.More = (Math.Max(0, MinBlocks - blocks.Count) + Again - 1) / Again; if (d.Preliminary) d.Worth = 0.3; d.Enough = blocks.Count >= EnoughBlocks || d.Prob.Min() > 0.5; }      // 测得还少时不确定太大，要明显更好才建议换
             return d;
         }
     }

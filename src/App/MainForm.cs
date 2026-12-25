@@ -469,11 +469,11 @@ namespace DpiFinder
         {
             if (d == null) return b.Count > 0 ? "上次没测完，请重测" : "还没测";
             string n = "已测 " + b.Count + " 组，";
-            return daily ? n + "以日常监测为准" : d.Preliminary ? "再测 " + d.More + " 次，结果才可靠" : d.Beyond && !limit ? n + "再测一次会移动范围"
+            return daily ? n + "以日常监测为准" : d.Preliminary ? "至少再测 " + d.More + " 次" : d.Beyond && !limit ? n + "再测一次会移动范围"
                 : d.Reliable ? n + "结果可靠" : d.Settled || limit ? n + "不用再测" : n + "再测一次会更准";
         }
 
-        static string More(Decision d) { return "再测 " + d.More + " 次（每次约 1 分半）才能算出把握。"; }
+        static string More(Decision d) { return "再测 " + d.More + " 次（每次约 1 分半）就能算出把握。"; }
         static string Beyond(string what, bool faster) { return what + "时，你可能适合更" + (faster ? "快" : "慢") + "的速度。再测一次，程序会自动移动范围。"; }
 
         void ShowAdvice(Recommendation r, Game g)
