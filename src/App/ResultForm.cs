@@ -48,7 +48,7 @@ namespace DpiFinder
                 : "这已经是程序能测的极限。请以它为起点，再按手感微调。");
             else if (d.Preliminary) v.Unsure = "只测了一次，再测一次才能算出把握。";
             if (!d.Outside && d.Preliminary) v.Notes.Insert(0, "最好改天再测一次，多次成绩会自动合并。");
-            else if (!d.Outside && !d.Reliable) v.Notes.Insert(0, d.Prob.Min() > .5 ? "各档差别很小，速度对你影响不大。" : "把握还不够，再测一次会更准。");
+            else if (!d.Outside && !d.Reliable) v.Notes.Insert(0, d.Prob.Min() > .5 ? "各档差别很小，速度对你影响不大，不用再测。" : d.Enough ? "已经测得够多，再测多半也差不了多少，可以直接用。" : "把握还不够，再测一次会更准。");
             return v;
         }
 

@@ -249,6 +249,22 @@ static class Program
             }
             if (noise < .06) Check(good >= .9, "发挥稳定时，测两次后每类用户都有 90% 以上得到够好的建议：最低 " + good.ToString("P1"));
         }
+        // 真人会一直测到程序说不用再测。每多测一次就多一次碰巧过线的机会，所以要按整个过程检验
+        Console.WriteLine("\n测到程序说不用再测为止（最多 6 次）：随机用户，每种 " + People * 2 + " 个\n情况\t平均次数\t停下时建议真的够好\t判为可靠\t误判为可靠");
+        double end = 1, wrong = 0;
+        foreach (double noise in new[] { .05, .10 })
+        {
+            var res = new (bool ok, double conf, bool rel)[People * 2]; var times = new int[res.Length];
+            Parallel.For(0, res.Length, i =>
+            {
+                var r = new Random(i * 4513 + 17); var g = Anyone(r); double home = Home(r); var data = new List<BlockRecord>(); Decision d = null;
+                do { data.AddRange(Session(r, ShortTest.DesktopLevels(d != null ? d.Best : home), g, times[i]++, noise, .3, .02)); d = ShortTest.Analyse(data); } while (!d.Settled && times[i] < 6);
+                double pick = Recommendation.Advice(d, home, true); res[i] = (g(pick) <= Math.Log(1.05), d.ProbAt(pick), d.Reliable);
+            });
+            double ok = res.Average(z => z.ok ? 1.0 : 0), bad = res.Average(z => z.rel && !z.ok ? 1.0 : 0); end = Math.Min(end, ok); wrong = Math.Max(wrong, bad);
+            Console.WriteLine($"波动 {noise:P0}\t{times.Average():0.0}\t{ok:P1}\t{res.Average(z => z.rel ? 1.0 : 0):P0}\t{bad:P1}");
+        }
+        Check(end >= .95 && wrong <= .04, $"跟着程序测到不用再测为止，建议够好的比例最低 {end:P1}，误判最高 {wrong:P1}");
         // 真人未必符合模型的假设。这些情况下建议的质量不能明显变差，更不能误判
         Console.WriteLine("\n短测试压力检查：随机用户，发挥不稳（10%），测两次，每种 600 个\n情况\t轮数\t建议真的够好\t程序自称的把握\t判为可靠\t误判为可靠");
         double odds = 0, usual = 1;

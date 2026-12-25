@@ -26,6 +26,9 @@ namespace DpiFinder
         public double Confidence;         // 建议速度与最佳相差不到 5% 的概率
         public double EdgeRisk;           // 首档或末档明显优于中间各档的概率
         public bool Preliminary;          // 数据太少，只能算初步结果
+        public bool Enough;               // 还不够可靠，但再测多半也差不了多少
+        /// <summary>不用再测：已经可靠，或再测也差不了多少。</summary>
+        public bool Settled { get { return Reliable || Enough && !Outside && !Preliminary; } }
         public double Worth = 0.05;       // 换过去至少要多出这么多把握，才值得重新适应
         public bool Outside;              // 最好的一档就在测试范围边缘，真正的最佳值可能在范围外
         public bool Reliable { get { return Confidence >= Need && !Outside && !Preliminary; } }

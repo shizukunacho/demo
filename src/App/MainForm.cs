@@ -226,7 +226,7 @@ namespace DpiFinder
                 Ui.Draw(g, advice, Ui.Text(14 * s), Color.White, Pad * s, 156 * s, (W - 2 * Pad) * s);
             }
             bool has = rec != null && rec.HasDesktop;
-            SpeedRuler.Draw(g, new RectangleF(Pad * s, 238 * s, (W - 2 * Pad) * s, 60 * s), s, CurrentLevel, has ? rec.DpiLow : 0, has ? rec.DpiHigh : 0, has ? rec.Level : 0);
+            SpeedRuler.Draw(g, new RectangleF(Pad * s, 238 * s, (W - 2 * Pad) * s, 60 * s), s, CurrentLevel, has ? rec.DpiLow : 0, has ? rec.DpiHigh : 0, has ? rec.Level : 0, has && rec.DesktopAtEdge ? "目前最好" : "建议");
         }
 
         // ---- 设置 ----
@@ -354,13 +354,13 @@ namespace DpiFinder
                 : g.Yaw > 0 && Store.Sens > 0 ? string.Format("eDPI {0:0.#}，转一圈 {1:0.0} cm", edpi, Units.Cm360(edpi, g.Yaw))
                 : string.Format("Windows 指针速度 {0} / 20，相当于 {1:0} DPI", Store.Original != null ? Store.Original.Speed : Native.PointerSpeed, CurrentLevel);
 
-            status[0] = Describe(Store.Desktop); status[1] = g.Plays ? Describe(Store.Fps) : "先在右边选择游戏";
             int days = DailyPlan.Dates(Store.Days);
             status[2] = Monitor.Running ? Monitor.Status ?? "监测中" : days > 0 ? "已停止，有 " + days + " 天数据" : "还没开始";
             fpsButton.Enabled = g.Plays;
             monitorButton.Text = Monitor.Running ? "停止" : "开始"; monitorButton.Look = Monitor.Running ? Look.Quiet : Look.Primary;
             tray.Text = Monitor.Running ? "DPI Finder：监测中" : "DPI Finder";
             rec = Recommendation.Build(Store, CurrentLevel, Screen.PrimaryScreen.Bounds.Width);
+            status[0] = Describe(Store.Desktop, rec.Desktop, false, rec.FromDaily); status[1] = g.Plays ? Describe(Store.Fps, rec.Fps, rec.FpsAtLimit, false) : "先在右边选择游戏";
             ShowAdvice(rec, g);
             details.Visible = Store.Desktop.Count + Store.Fps.Count > 0; firstTest.Visible = figures.Count == 0; share.Visible = figures.Count > 0;
             double newDpi; int speed; bool newSens; List<string> manual, auto;
@@ -368,10 +368,13 @@ namespace DpiFinder
             Invalidate(true);
         }
 
-        static string Describe(List<BlockRecord> b)
+        /// <summary>这一项还要不要再测。</summary>
+        static string Describe(List<BlockRecord> b, Decision d, bool limit, bool daily)
         {
-            int n = RoundsOf(b);
-            return n == 0 ? "还没测" : n < ShortTest.MinRounds ? "再测一次，结果才可靠" : "已测 " + n + " 轮";
+            if (d == null) return "还没测";
+            string n = "已测 " + RoundsOf(b) + " 轮，";
+            return daily ? n + "以日常监测为准" : d.Preliminary ? "再测一次，结果才可靠" : d.Outside && !limit ? n + "再测一次会移动范围"
+                : d.Reliable ? n + "结果可靠" : d.Settled || d.Outside ? n + "不用再测" : n + "再测一次会更准";
         }
 
         static string Beyond(string what, bool faster) { return what + "时，你可能适合更" + (faster ? "快" : "慢") + "的速度。再测一次，程序会自动移动范围。"; }
@@ -381,7 +384,7 @@ namespace DpiFinder
             figures.Clear();
             if (!r.HasDesktop && !r.HasFps) { kicker = "DPI Finder"; advice = "约 6 分钟。不用改鼠标设置，程序会自己模拟不同的速度。"; return; }
             bool fpsMoves = g.Plays && r.HasFps && r.FpsAtEdge && !r.FpsAtLimit, both = fpsMoves && r.DesktopAtEdge && r.FpsFaster == r.DesktopFaster;
-            bool sure = (!r.HasDesktop || r.DesktopReliable) && (!r.HasFps || r.FpsReliable);
+            bool sure = (!r.HasDesktop || r.DesktopSettled) && (!g.Plays || !r.HasFps || r.FpsSettled);
             var a = new List<string>();
             if (r.HasDesktop)
             {
@@ -412,7 +415,7 @@ namespace DpiFinder
             }
             string swap = Swap(r, g);
             if (swap != "" && string.Join("\n", a).Count(c => c == '\n') < 2) a.Add(swap);      // 最多三行，再多会碰到下面的标尺；“采用方案”里总会说明
-            kicker = figures.Count == 0 ? "DPI Finder" : sure ? "你的方案" : "初步方案，再测一次会更准";
+            kicker = figures.Count == 0 ? "DPI Finder" : sure ? "你的方案" : r.DesktopAtEdge || fpsMoves ? "还没测到最佳速度，再测一次" : "初步方案，再测一次会更准";
             advice = figures.Count == 0 ? "先做桌面点击测试，约 6 分钟。" : string.Join("\n", a);
         }
 

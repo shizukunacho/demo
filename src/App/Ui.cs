@@ -231,7 +231,7 @@ namespace DpiFinder
     /// <summary>速度尺：对数刻度，标出合适区间、建议值和当前值。</summary>
     static class SpeedRuler
     {
-        public static void Draw(Graphics g, RectangleF r, float s, double current, double low, double high, double best)
+        public static void Draw(Graphics g, RectangleF r, float s, double current, double low, double high, double best, string label = "建议")
         {
             double a = Math.Log(Math.Min(200, current * 0.8), 2), b = Math.Log(Math.Max(3200, Math.Max(current, high) * 1.25), 2);
             Func<double, float> X = v => (float)(r.Left + r.Width * (Math.Log(v, 2) - a) / (b - a));
@@ -251,8 +251,8 @@ namespace DpiFinder
                 g.DrawLine(tick, r.Left, baseY, r.Right, baseY);
             }
             bool same = best <= 0 || Math.Abs(Math.Log(best / current)) < 0.04;
-            Pin(g, X(current), baseY, s, same && best > 0 ? Ui.Sun : Color.White, same && best > 0 ? "当前，不用改" : "当前", !same && best < current ? -1 : 1);
-            if (!same) Pin(g, X(best), baseY, s, Ui.Sun, "建议", best < current ? 1 : -1, true);
+            Pin(g, X(current), baseY, s, same && best > 0 ? Ui.Sun : Color.White, same && best > 0 ? label == "建议" ? "当前，不用改" : "当前，" + label : "当前", !same && best < current ? -1 : 1);
+            if (!same) Pin(g, X(best), baseY, s, Ui.Sun, label, best < current ? 1 : -1, true);
         }
 
         static void Pin(Graphics g, float x, float y, float s, Color c, string label, int side, bool flip = false)

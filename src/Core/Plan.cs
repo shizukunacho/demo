@@ -82,6 +82,8 @@ namespace DpiFinder
     public static class ShortTest
     {
         public const int Rounds = 3;
+        // 测满 4 次（12 轮）仍不可靠的人，手里的建议平均只比最佳慢 1% 到 2%，再测几乎没有改善，见 tests
+        public const int EnoughRounds = 12;
         public const int MinRounds = 6;     // 只测一次（3 轮）时误报“可靠”的风险偏高，见 tests
 
         /// <summary>最小目标的直径。一个计数跳 gain 远，直径不到 1.42 倍时有些位置怎么移都点不中。</summary>
@@ -136,7 +138,7 @@ namespace DpiFinder
                 // 每轮一个哑变量，排除越练越熟和疲劳
                 Nuisance = rounds.Skip(1).Select(r => r == b.Round ? 1.0 : 0).ToArray(),
             }).ToList());
-            if (d != null) { d.Outside = d.EdgeRisk > 0.2; d.Preliminary = rounds.Count < MinRounds; if (d.Preliminary) d.Worth = 0.3; }      // 只测过一次时不轻易建议改，免得来回折腾
+            if (d != null) { d.Outside = d.EdgeRisk > 0.2; d.Preliminary = rounds.Count < MinRounds; if (d.Preliminary) d.Worth = 0.3; d.Enough = rounds.Count >= EnoughRounds || d.Prob.Min() > 0.5; }      // 只测过一次时不轻易建议改，免得来回折腾
             return d;
         }
     }
@@ -223,7 +225,8 @@ namespace DpiFinder
     /// <summary>综合各项结果得出的最终设置。</summary>
     public sealed class Recommendation
     {
-        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, FpsAlsoFine, DesktopReliable, DesktopPreliminary, FpsReliable, FpsAtEdge, FpsAtLimit, FpsFaster, DesktopAtEdge, DesktopFaster;
+        public bool HasDesktop, HasFps, FromDaily, KeepDesktop, KeepFps, FpsAlsoFine, DesktopSettled, DesktopPreliminary, FpsSettled, FpsAtEdge, FpsAtLimit, FpsFaster, DesktopAtEdge, DesktopFaster;
+        public Decision Desktop, Fps;       // 两种短测试各自的分析
         public double Dpi, Level, DpiLow, DpiHigh, DpiConfidence, StayConfidence;      // Dpi：鼠标要设的值；Level：桌面上的等效速度
         public double[] Others = new double[0];                        // 鼠标调不到 Dpi 时，同样合适的常见档位
         // 很多鼠标没有驱动软件，只能在这些档位里切换。其中 Everywhere 几乎每只鼠标都有
@@ -236,12 +239,13 @@ namespace DpiFinder
             var r = new Recommendation();
             var shortTest = ShortTest.Analyse(s.Desktop);
             var daily = DailyPlan.Analyse(s.Days);
+            r.Desktop = shortTest;
             r.FromDaily = daily != null && DailyPlan.Finished(s.Days, daily);
             var d = r.FromDaily ? daily : shortTest;
             double gameDpi = s.Dpi;
             if (d != null)
             {
-                r.HasDesktop = true; r.DesktopReliable = d.Reliable; r.DesktopPreliminary = d.Preliminary; r.DesktopAtEdge = d.Outside; r.DesktopFaster = d.Faster;
+                r.HasDesktop = true; r.DesktopSettled = r.FromDaily || d.Settled; r.DesktopPreliminary = d.Preliminary; r.DesktopAtEdge = d.Outside; r.DesktopFaster = d.Faster;
                 r.KeepDesktop = Keep(d, current);
                 r.Level = Advice(d, current, true);
                 r.Dpi = r.KeepDesktop ? s.Dpi : r.Level;       // 不用改时，DPI 和指针速度都保持原样
@@ -258,10 +262,10 @@ namespace DpiFinder
             double yaw = game.Yaw, cm = 0;
             if (game.Custom && s.CustomCm > 0) { cm = s.CustomCm; if (s.Sens > 0) yaw = Units.Turn / (cm * s.Dpi * s.Sens); }
             else if (yaw > 0 && s.Sens > 0) cm = Units.Cm360(s.Dpi * s.Sens, yaw);
-            var f = ShortTest.Analyse(s.Fps);
+            var f = r.Fps = ShortTest.Analyse(s.Fps);
             if (f != null)
             {
-                r.HasFps = true; r.FpsReliable = f.Reliable; r.FpsAtEdge = f.Outside; r.FpsFaster = f.Faster; r.FpsAtLimit = Fps.AtLimit(f);
+                r.HasFps = true; r.FpsAtEdge = f.Outside; r.FpsFaster = f.Faster; r.FpsAtLimit = DpiFinder.Fps.AtLimit(f); r.FpsSettled = f.Settled || r.FpsAtEdge && r.FpsAtLimit;
                 r.KeepFps = cm > 0 && Keep(f, 360 / cm);
                 r.Cm360 = r.KeepFps ? cm : 360 / f.Best; r.FpsAlsoFine = cm > 0 && !r.KeepFps && f.ProbAt(360 / cm) >= 0.5;
                 r.FpsConfidence = f.ProbAt(360 / r.Cm360);
