@@ -122,7 +122,7 @@ static class Program
         var first = ShortTest.FirstLevels(36000);
         Check(first[0] >= 400 && first.Last() <= 3300 && Math.Abs(double.Parse(Units.SensText(fpsOnly.Sens)) / fpsOnly.Sens - 1) < .005 && Near(fpsOnly.EasySens * fpsOnly.EasyDpi, fpsOnly.Edpi, .01)
             && Units.SensText(280 / 36000.0) == "0.00778" && Units.SensText(1.2222) == "1.222" && full.Dpi <= 2400 && Near(full.Sens * full.Dpi, full.Edpi, .01)
-            && DailyPlan.BetterDpi(36000, 1200, 2) == 1800 && DailyPlan.BetterDpi(1600, 1200, 3) == 0,
+            && DailyPlan.BetterDpi(36000, 1200, 2) == 2400 && DailyPlan.BetterDpi(1600, 1200, 3) == 0,
             $"鼠标 36000 DPI：第一次测 {first[0]} 到 {first.Last()}，只测 FPS 时灵敏度 {Units.SensText(fpsOnly.Sens)}（或 {fpsOnly.EasyDpi} DPI × {Units.SensText(fpsOnly.EasySens)}），测完桌面建议 {full.Dpi} DPI × {Units.SensText(full.Sens)}");
 
         // 在游戏里实测的系数：DPI 填错时也对；改 DPI 或灵敏度后，转一圈的距离跟着变，建议的手感不变
@@ -131,6 +131,18 @@ static class Program
         Check(Near(yaw, .01, 1e-6) && Near(cm1, 19.05, .01) && Near(df.CustomCm, 38.1, .01) && Near(r0, Units.Turn, .1) && Near(ratio(), Units.Turn, .1)
             && Turns.Counts(new long[] { 12000, 12050 }, Turns.LeastCounts(36000)) > 0 && Game.Find("三角洲行动").Custom,
             $"三角洲这类要实测的游戏：36000 DPI 时转一圈 {cm0:0.00} cm，改为 1600 后 {cm1:0.0} cm，灵敏度减半后 {df.CustomCm:0.0} cm，换算关系不变");
+
+        // 还没有系数时：DPI 差几倍就要求先在游戏里测，只差一点就按比例换算；测过后给出灵敏度。现在快得没法瞄准时，不去保持这种手感
+        Recommendation Walk(double dpi, double cm, bool desktop, bool fps) { var s = Filled(1600, 1); s.Dpi = dpi; s.Game = "三角洲行动"; s.Sens = 3; if (cm > 0) s.TurnMeasured(cm); if (!desktop) s.Desktop.Clear(); if (!fps) s.Fps.Clear(); return Recommendation.Build(s, dpi, 1920); }
+        var w1 = Walk(36000, 0, true, false); var w2 = Walk(800, 0, true, false); var w3 = Walk(36000, 0, false, true); var w4 = Walk(36000, .8467, true, false); var w5 = Walk(36000, .8467, false, true); var w6 = Walk(36000, .8467, true, true);
+        Check(w1.NeedTurn && w1.Edpi == 0 && !w2.NeedTurn && Near(w2.Sens * w2.Dpi, 2400, .01) && w3.NeedTurn && w4.TurnTooFast && Near(w4.Sens, 3, 1e-6) && w4.Cm360 > 10
+            && w5.EasyDpi == 1600 && Near(w5.EasySens * 1600, w5.Edpi, .01) && !w6.NeedTurn && w6.EasyDpi == 0 && Near(w6.Sens * w6.Dpi * .01 * w6.Cm360, Units.Turn, .1),
+            $"没测过转一圈就不乱给灵敏度；测过后：{w6.Dpi} DPI × {Units.SensText(w6.Sens)}，转一圈 {w6.Cm360:0.0} cm");
+        // 监测前要求调到的 DPI：调好后一定分得出两档以上，而且不会让指针跳像素
+        bool armsFit = true;
+        foreach (double wide in new[] { 1.2, 1.5, 2.5 }) for (double b = 250; b <= 4500; b *= 1.03)
+        { double q = DailyPlan.BetterDpi(36000, b, 1); var set = DailyPlan.Arms(q, b, b / Math.Sqrt(wide), b * Math.Sqrt(wide)); armsFit &= set.Count >= 2 && set.Max() <= 11 && DailyPlan.BetterDpi(q, b, set.Count) == 0; }
+        Check(armsFit, "日常监测前建议的 DPI，调好后都能直接开始");
 
         // 日常监测：同一天的两段必须是不同的档，各档出现次数接近
         var s3 = new Store { Dpi = 1600 }; s3.Monitor.Arms = new List<int> { 4, 6, 8 }; bool differ = true; var used = new List<int>();

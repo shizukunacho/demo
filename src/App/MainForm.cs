@@ -180,6 +180,8 @@ namespace DpiFinder
         }
 
         /// <summary>照方案做还要改什么：manual 要用户自己动手，auto 由程序改 Windows 设置。方案还没定（最佳速度在范围外）时返回 false。</summary>
+        static string Times(double slower) { return (slower > 1 ? "慢" : "快") + " " + Math.Max(slower, 1 / slower).ToString("0.#") + " 倍"; }
+
         bool Changes(out double newDpi, out int speed, out bool newSens, out List<string> manual, out List<string> auto)
         {
             var g = Game.Find(Store.Game); var r = rec; bool fps = g.Plays && r.HasFps;
@@ -199,9 +201,10 @@ namespace DpiFinder
             double newDpi; int speed; bool newSens; List<string> manual, auto; var r = rec; var g = Game.Find(Store.Game);
             if (Monitor.Running || !Changes(out newDpi, out speed, out newSens, out manual, out auto)) return;
             string yes = manual.Count > 0 ? "已调好" : "设置";
-            string swap = Swap(r, g); if (swap != "") swap += "这时请点“取消”，再在右侧填上实际的 DPI。";
+            string swap = Swap(r, g); if (swap == "") swap = Easier(r); if (swap != "") swap += "这时请点“取消”，再在右侧填上实际的 DPI。";
             string body = (manual.Count > 0 ? "请先自己完成：\n· " + string.Join("\n· ", manual) + "\n" + (swap == "" ? "" : swap + "\n") + "\n" : "")
                 + (auto.Count > 0 ? "点“" + yes + "”后，程序会：\n· " + string.Join("\n· ", auto) + "\n以后想改回来，可以到 Windows 的鼠标设置里调整。\n\n" : "Windows 的设置不用改。\n\n")
+                + (r.NeedTurn && Math.Abs(newDpi - Store.Dpi) >= 1 ? "然后点右侧“在游戏里测”，按算出的数改游戏灵敏度，否则游戏里会" + Times(Store.Dpi / newDpi) + "。\n\n" : "")
                 + "刚换速度会不习惯，请先用几天再判断。";
             if (!UiDialog.Ask(this, "采用这个方案", body, yes, "取消")) return;
             if (auto.Count > 0 && !Native.SavePointer(speed))
@@ -438,6 +441,7 @@ namespace DpiFinder
             rec = Recommendation.Build(Store, CurrentLevel, Screen.PrimaryScreen.Bounds.Width);
             status[0] = Describe(Store.Desktop, rec.Desktop, false, rec.FromDaily); status[1] = g.Plays ? Describe(Store.Fps, rec.Fps, rec.FpsAtLimit, false) : "先在右边选择游戏";
             ShowAdvice(rec, g);
+            turn.Look = rec.NeedTurn && figures.Count > 0 ? Look.Primary : Look.Quiet;
             details.Visible = Store.Desktop.Count + Store.Fps.Count > 0; firstTest.Visible = figures.Count == 0; share.Visible = figures.Count > 0;
             double newDpi; int speed; bool newSens; List<string> manual, auto;
             adopt.Visible = !Monitor.Running && Changes(out newDpi, out speed, out newSens, out manual, out auto);
@@ -473,29 +477,40 @@ namespace DpiFinder
                     r.KeepDesktop ? "" : "用这个 DPI，", r.KeepDesktop ? "" : "Windows 指针速度请设为 10。")
                     + (!r.KeepDesktop && r.StayConfidence >= 0.5 ? string.Format("\n现在的速度也有 {0:0}% 的把握够好，不想换可以不换。", r.StayConfidence * 100) : ""));
             }
-            if (g.Plays && r.Cm360 > 0)
+            if (g.Plays && (r.Cm360 > 0 || r.Edpi > 0))
             {
                 if (r.Edpi > 0)
                 {
                     figures.Add(new Figure { Label = "游戏灵敏度", Value = Units.SensText(r.Sens), Big = true });
                     figures.Add(new Figure { Label = "eDPI", Value = r.Edpi.ToString("0.#") });
                 }
-                figures.Add(new Figure { Label = "转一圈", Value = r.Cm360.ToString("0.0") + " cm", Big = r.Edpi <= 0 });
+                if (r.Cm360 > 0) figures.Add(new Figure { Label = "转一圈", Value = r.Cm360.ToString("0.0") + " cm", Big = r.Edpi <= 0 });
                 double useDpi = r.HasDesktop ? r.Dpi : Store.Dpi;
-                if (!both) a.Add(!r.HasFps ? useDpi == Store.Dpi ? "还没测 FPS 瞄准，先保持现在的游戏灵敏度。" : "游戏灵敏度已按新 DPI 换算，瞄准手感不变。"
+                if (!both) a.Add(r.TurnTooFast ? string.Format("现在转一圈只要 {0:0.0#} cm，快得很难瞄准。{1}做一次 FPS 瞄准，找出合适的灵敏度。", 360 / FpsLevel(), useDpi < Store.Dpi && Units.SameSens(r.Sens, Store.Sens) ? "先只降 DPI、不改灵敏度，再" : "请") : !r.HasFps ? useDpi == Store.Dpi ? "还没测 FPS 瞄准，先保持现在的游戏灵敏度。" : "游戏灵敏度已按新 DPI 换算，瞄准手感不变。"
                     : useDpi < r.MinDpi ? string.Format("DPI 低于 {0} 时准星会跳像素。可以把 DPI 翻倍，游戏灵敏度减半{1}，手感不变。", Units.RoundDpi(r.MinDpi), !r.HasDesktop || Math.Abs(r.Level - r.Dpi) < 1 ? "，Windows 指针速度设为 6" : "")
                     : r.FpsAtEdge ? r.FpsAtLimit ? "瞄准时，程序能测的最" + (r.FpsFaster ? "快" : "慢") + "一档成绩最好。请以此为起点按手感微调。" : Beyond("瞄准", r.FpsFaster)
                     : string.Format("瞄准时转一圈 {0:0} 到 {1:0} cm 都合适{2}。", r.CmLow, r.CmHigh, r.FpsAlsoFine ? Math.Abs(useDpi - Store.Dpi) < 1 || Store.Sens <= 0 ? "，现在的手感也在其中，不想改可以不改"
                         : "。想保持现在的手感，灵敏度设为 " + Units.SensText(Store.Dpi * Store.Sens / useDpi) + " 也可以" : !r.KeepFps ? "" : Units.SameSens(r.Sens, Store.Sens) || r.Edpi <= 0 ? "，现在的手感不用改"
                         : "。现在的手感不用改，但换 DPI 后要把灵敏度改为 " + Units.SensText(r.Sens)));
             }
-            if (g.Plays && r.EasyDpi > 0 && !(r.HasFps && r.FpsAtEdge && !r.FpsAtLimit))
-                a.Add(string.Format("灵敏度 {0} 很小，游戏里不好微调。可以换成鼠标 {1} DPI、灵敏度 {2}{3}。", Units.SensText(r.Sens), r.EasyDpi, Units.SensText(r.EasySens),
-                    r.EasySpeed > 0 ? "、Windows 指针速度 " + r.EasySpeed + "，手感不变" : "，瞄准手感不变，桌面指针会变慢"));
+            if (g.Plays && r.EasyDpi > 0 && !(r.HasFps && r.FpsAtEdge && !r.FpsAtLimit)) a.Add(Easier(r));
+            if (r.NeedTurn && !fpsMoves)
+            {
+                string how = "点右侧“在游戏里测”转两圈，就能算出" + (g.Name == "其他游戏" ? "游戏" : g.Name + "的") + "灵敏度。";
+                if (r.HasFps) a[a.Count - 1] += "还差一步：" + how;
+                else if (Math.Abs(r.Dpi - Store.Dpi) >= 1) a.Add("换 DPI 后游戏里会" + Times(Store.Dpi / r.Dpi) + "。" + how);
+            }
             string swap = Swap(r, g);
             if (swap != "" && string.Join("\n", a).Count(c => c == '\n') < 2) a.Add(swap);      // 最多三行，再多会碰到下面的标尺；“采用方案”里总会说明
-            kicker = figures.Count == 0 ? "DPI Finder" : sure ? "你的方案" : r.DesktopAtEdge || fpsMoves ? "还没测到最佳速度，再测一次" : "初步方案，再测一次会更准";
+            kicker = figures.Count == 0 ? "DPI Finder" : sure ? r.NeedTurn && (r.HasFps || a.Count > 1) ? "还差一步" : "你的方案" : r.DesktopAtEdge || fpsMoves ? "还没测到最佳速度，再测一次" : "初步方案，再测一次会更准";
             advice = figures.Count == 0 ? "先做桌面点击测试，约 6 分钟。" : string.Join("\n", a);
+        }
+
+        /// <summary>灵敏度很小时，手感相同、更好设置的组合。</summary>
+        static string Easier(Recommendation r)
+        {
+            return r.EasyDpi <= 0 ? "" : string.Format("灵敏度 {0} 很小，游戏里不好微调。可以换成鼠标 {1} DPI、灵敏度 {2}{3}。", Units.SensText(r.Sens), r.EasyDpi, Units.SensText(r.EasySens),
+                r.EasySpeed > 0 ? "、Windows 指针速度 " + r.EasySpeed + "，手感不变" : "，瞄准手感不变，桌面指针会变慢");
         }
 
         /// <summary>鼠标调不到建议的 DPI 时怎么办。</summary>

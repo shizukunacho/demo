@@ -77,7 +77,8 @@ namespace DpiFinder
     {
         public const double Fov = 103;                 // 水平视野
         // 固定刻度，每档约 √2 倍（转一圈的厘米数）。首次测中间的 80 到 14 cm，覆盖常见设置
-        static readonly double[] Ladder = new double[] { 160, 113, 80, 57, 40, 28, 20, 14, 10, 7 }.Select(cm => Math.Round(360 / cm, 4)).ToArray();
+        public const double SlowestCm = 160, FastestCm = 7;
+        static readonly double[] Ladder = new double[] { SlowestCm, 113, 80, 57, 40, 28, 20, 14, 10, FastestCm }.Select(cm => Math.Round(360 / cm, 4)).ToArray();
 
         /// <summary>要测的 6 档。以上次的建议为中心，最佳速度在范围外时会自动移过去。</summary>
         public static double[] Levels(Decision last)
@@ -186,7 +187,10 @@ namespace DpiFinder
         /// 鼠标 DPI 合不合适做监测。Windows 最慢的几档之间相差一倍，DPI 太高时只能用到这几档，比较不出细微差别；
         /// DPI 太低时，调到最快也不够快。不合适时返回应该调到的 DPI，合适时返回 0。
         /// </summary>
-        public static double BetterDpi(double dpi, double best, int arms) { return arms < 2 || dpi > 4 * best ? Units.RoundDpi(best * 1.5) : 0; }
+        public static double BetterDpi(double dpi, double best, int arms) { 
+            if (arms >= 2 && dpi <= 4 * best) return 0;
+            return Recommendation.Common.Where(q => q >= best * 1.35).DefaultIfEmpty(Units.RoundDpi(best * 1.5)).First();      // 优先用鼠标上常见的档位
+        }
 
         public static Decision Analyse(IList<DayRecord> days)
         {
@@ -257,10 +261,12 @@ namespace DpiFinder
         public double Dpi, Level, DpiLow, DpiHigh, DpiConfidence, StayConfidence;      // Dpi：鼠标要设的值；Level：桌面上的等效速度
         public double[] Others = new double[0];                        // 鼠标调不到 Dpi 时，同样合适的常见档位
         // 很多鼠标没有驱动软件，只能在这些档位里切换。其中 Everywhere 几乎每只鼠标都有
-        static readonly double[] Common = { 400, 800, 1200, 1600, 2400, 3200, 6400 }, Everywhere = { 400, 800, 1600, 3200 };
+        internal static readonly double[] Common = { 400, 800, 1200, 1600, 2400, 3200, 6400 }, Everywhere = { 400, 800, 1600, 3200 };
         public double Cm360, CmLow, CmHigh, FpsConfidence, Edpi, Sens, MinDpi;
         // 灵敏度小到游戏里不好设时，手感相同的另一组数值；EasySpeed 是保持桌面速度要用的 Windows 指针速度，调不到时为 0
         public double EasyDpi, EasySens; public int EasySpeed;
+        public bool NeedTurn;      // 还没有这个游戏的系数，要先在游戏里测转一圈，才能给出灵敏度
+        public bool TurnTooFast;   // 还没测 FPS，但现在转一圈的距离短得没法瞄准
 
         /// <param name="current">当前等效 DPI（DPI × Windows 倍率）</param>
         public static Recommendation Build(Store s, double current, int screenWidth)
@@ -303,8 +309,22 @@ namespace DpiFinder
                 r.Others = r.Others.Where(q => q >= r.MinDpi).ToArray();
             }
             else r.Cm360 = cm;   // 没测过 FPS 时，换 DPI 后保持原来的手感
-            if (r.Cm360 > 0 && yaw > 0) { r.Edpi = Units.Edpi(r.Cm360, yaw); r.Sens = r.Edpi / gameDpi; }
-            if (r.Sens > 0 && r.Sens < 0.05)
+            if (r.Cm360 > 0 && yaw > 0)
+            {
+                // 现在快得没法瞄准时，不必保持手感。DPI 调低后，原来的灵敏度往往就在合适范围里，先不改
+                double same = s.Sens > 0 ? Units.Cm360(gameDpi * s.Sens, yaw) : 0;
+                r.TurnTooFast = f == null && cm < DpiFinder.Fps.FastestCm;
+                if (r.TurnTooFast && same >= DpiFinder.Fps.FastestCm && same <= DpiFinder.Fps.SlowestCm) r.Cm360 = same;
+                r.Edpi = Units.Edpi(r.Cm360, yaw); r.Sens = r.Edpi / gameDpi;
+            }
+            else if (game.Custom)
+            {
+                // 没有系数也能按比例换算；但 DPI 相差几倍时，说明原来的手感本来就不对，要测过才好给建议
+                double times = s.Dpi / gameDpi;
+                if (f == null && s.Sens > 0 && times <= 4 && times >= 0.25) { r.Edpi = s.Dpi * s.Sens; r.Sens = r.Edpi / gameDpi; }
+                else r.NeedTurn = true;
+            }
+            if (r.Sens > 0 && gameDpi > 3200 && (r.Sens < 0.05 || r.Sens < s.Sens / 5))
             {
                 r.EasyDpi = Common.First(q => q >= 1600 && (q >= r.MinDpi || q == Common[Common.Length - 1])); r.EasySens = r.Edpi / r.EasyDpi;
                 double level = d != null ? r.Level : current; int speed = Units.NearestSpeed(level / r.EasyDpi);
